@@ -99,6 +99,7 @@ namespace PropViewer
         volatile bool loading;
         volatile string loadMessage = "";
         bool suppress;
+        UpdateInfo updateInfo;
 
         public MainForm()
         {
@@ -123,6 +124,21 @@ namespace PropViewer
                 SetSplitters();
                 if (Directory.Exists(Program.NormalizePath(gtaBox.Text))) StartLoad();
                 else statusLabel.Text = "Set the GTA V folder and press Load game.";
+                Updater.CheckAsync(info =>
+                {
+                    updateInfo = info;
+                    if (info != null && info.Available)
+                    {
+                        versionLabel.ForeColor = Color.FromArgb(120, 220, 140);
+                        versionLabel.Font = new Font(versionLabel.Font, FontStyle.Bold);
+                        versionLabel.Cursor = Cursors.Hand;
+                        tips.SetToolTip(versionLabel, "Update available: v" + info.Version + ". Click to install.");
+                    }
+                    else if (info != null && !string.IsNullOrEmpty(info.Error))
+                    {
+                        tips.SetToolTip(versionLabel, "Prop Viewer version " + Program.Version + " (update check failed: " + info.Error + ")");
+                    }
+                });
             };
         }
 
@@ -403,6 +419,10 @@ namespace PropViewer
                 AutoSize = true,
                 ForeColor = ColMuted,
                 Location = new Point(330, 17)
+            };
+            versionLabel.Click += (s, e) =>
+            {
+                if (updateInfo != null && updateInfo.Available) Updater.LaunchInstaller(updateInfo);
             };
             statusLabel = new Label
             {
@@ -1120,6 +1140,7 @@ namespace PropViewer
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 Program.Settings.customPaths = dlg.Paths;
                 Program.Settings.customDisabled = dlg.Disabled;
+                Program.Settings.customPathsSet = true;
                 Program.SaveSettings();
             }
 
@@ -1334,7 +1355,7 @@ namespace PropViewer
         static readonly string[] StatCaptions =
         {
             "Name", "Type", "ytyp", "Source",
-            "Texture dictionary (ytd)", "Size X x Y x Z (m)", "Bounds radius (m)", "LOD distance",
+            "Texture dictionary (ytd)", "Size X x Y x Z (m)", "Bounds radius (m)", "File size",
             "Triangles (shown LOD)", "Vertices (shown LOD)", "Geometries (shown LOD)", "Archetype flags"
         };
 
@@ -1349,6 +1370,19 @@ namespace PropViewer
             for (int i = 0; i < 4; i++)
                 if (st.Tris[i] > 0) all.Add(LodShort[i] + " " + st.Tris[i].ToString("N0", ci));
             return all.Count > 1 ? t + "   (" + string.Join(" / ", all) + ")" : t;
+        }
+
+        // Size of the model file, shown in the details under the preview
+        static string FormatFileSize(long size)
+        {
+            if (size <= 0) return "-";
+            var ci = CultureInfo.InvariantCulture;
+            if (size < 1024) return size.ToString(ci) + " B";
+            double kb = size / 1024.0;
+            if (kb < 1024) return kb.ToString("0.0", ci) + " KB";
+            double mb = kb / 1024.0;
+            if (mb < 1024) return mb.ToString("0.00", ci) + " MB";
+            return (mb / 1024.0).ToString("0.00", ci) + " GB";
         }
 
         // Texture dictionary of a prop: the one named in its archetype, or "-" when it has none
@@ -1390,6 +1424,7 @@ namespace PropViewer
             v[1] = p.Fragment ? "yft (fragment)" : "ydr (drawable)";
             v[2] = p.Ytyp;
             v[3] = p.Source ?? "game";
+            v[7] = FormatFileSize(p.FileSize);
             v[8] = "...";
             v[9] = "...";
             v[10] = "...";
@@ -1401,7 +1436,6 @@ namespace PropViewer
                 var d = a.BBMax - a.BBMin;
                 v[5] = d.X.ToString("0.00", ci) + " x " + d.Y.ToString("0.00", ci) + " x " + d.Z.ToString("0.00", ci);
                 v[6] = a.BSRadius.ToString("0.00", ci);
-                v[7] = a.LodDist.ToString("0.#", ci);
                 v[11] = FormatFlags(a._BaseArchetypeDef.flags);
             }
             return v;

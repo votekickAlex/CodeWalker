@@ -14,6 +14,15 @@ namespace PropViewer
         public string Path;          // loose file
         public RpfFileEntry Entry;   // entry inside an extra .rpf
 
+        public long Size
+        {
+            get
+            {
+                if (Entry != null) return Entry.GetFileSize();
+                try { return new FileInfo(Path).Length; } catch { return 0; }
+            }
+        }
+
         public byte[] Read()
         {
             if (Entry != null) return Entry.File.ExtractFile(Entry);
@@ -39,6 +48,7 @@ namespace PropViewer
         public string Ytyp;          // category it belongs to
         public bool Fragment;        // true = yft, false = ydr
         public uint FileHash;        // key of the model file
+        public long FileSize;        // size of the model file (ydr / yft), 0 when unknown
         public int Mask;             // prop name filters that match this prop
         public Archetype Arch;       // null for models that have no ytyp
         public CustomFile Custom;    // model file when it is custom content (null = game archives)
@@ -121,6 +131,15 @@ namespace PropViewer
             return string.IsNullOrEmpty(s) ? "0x" + h.Hex : s;
         }
 
+        // Size of a model file in the game archives (compressed size when the entry has one)
+        static long GameFileSize(GameFileCache cache, uint key, bool fragment)
+        {
+            var dict = fragment ? cache.YftDict : cache.YdrDict;
+            if (dict == null) return 0;
+            RpfFileEntry e;
+            return (dict.TryGetValue(key, out e) && e != null) ? e.GetFileSize() : 0;
+        }
+
         // ------------------------------------------------------------------
         //  game archives
         // ------------------------------------------------------------------
@@ -159,6 +178,7 @@ namespace PropViewer
                         Ytyp = cat.Name,
                         Fragment = (kind == Kind.Yft),
                         FileHash = key,
+                        FileSize = GameFileSize(cache, key, kind == Kind.Yft),
                         Mask = Filters.PropMask(name.ToLowerInvariant()),
                         Arch = a,
                         Source = "game"
@@ -358,6 +378,7 @@ namespace PropViewer
                         Ytyp = cat.Name,
                         Fragment = (kind == Kind.Yft),
                         FileHash = key,
+                        FileSize = model != null ? model.Size : GameFileSize(cache, key, kind == Kind.Yft),
                         Mask = Filters.PropMask(name.ToLowerInvariant()),
                         Arch = a,
                         Custom = model,
@@ -392,6 +413,7 @@ namespace PropViewer
                     Ytyp = cat.Name,
                     Fragment = isYft,
                     FileHash = pair.Key,
+                    FileSize = pair.Value.Size,
                     Mask = Filters.PropMask(name.ToLowerInvariant()),
                     Arch = null,
                     Custom = pair.Value,

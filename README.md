@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 1.9.9 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.0 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,7 +13,16 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-A ready-to-run build is available on the [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v1.9.9). Unzip it and run `PropViewer.exe`. Starting a new copy closes the previous one automatically.
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v2.0.0) has two artifacts:
+- `PropViewer_2.0.0_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
+- `PropViewer_2.0.0_x64-portable.zip` — portable build without an installer.
+
+Starting a new copy of the installed app closes the previous one automatically.
+
+## Install and update
+Run the NSIS setup and choose an install folder. If an installed copy is found, the setup offers to remove it first with a single checkbox "Delete settings when removing the old version" (unchecked by default, so settings are kept). It closes a running Prop Viewer, installs the new files and otherwise keeps `settings.json`, `error.log` and `output` intact. The finish page has two checkboxes, "Launch PropViewer" and "Create shortcut"; both are enabled by default, and Finish closes the setup. A Start Menu shortcut named `PropViewer` is always created. The uninstaller (Programs & Features or `uninstall.exe` in the install folder) has a checkbox to delete the application data as well. File associations are not registered. The default custom-content source `G:\Steam\steamapps\common\Grand Theft Auto V\mods\update\x64\dlcpacks` is pre-added; it can be removed in "Custom content...".
+
+Prop Viewer checks GitHub for a newer release at startup. When one is available, the version in the header (to the right of "by !votekickAlex") is highlighted; click it to download and run the new setup silently. If no setup asset is found, the releases page opens instead.
 
 ## Build
 The `PropViewer` folder must sit in the repository root, next to the core library folder (`CodeWalker.Core`) and the main application folder (`CodeWalker`):
@@ -21,6 +30,11 @@ The `PropViewer` folder must sit in the repository root, next to the core librar
 dotnet build -c Release PropViewer/PropViewer.csproj
 ```
 or open `PropViewer.csproj` in Visual Studio and press Ctrl+Shift+B. The first build also compiles the main application project (the renderer lives there), so it takes longer. The compiled shaders are copied from the repository's `Shaders` folder next to the exe automatically. (`app.ico` must be in the `PropViewer` folder: it is the icon of the exe and is also shown in the header, it is built into the exe; `logo.png` is the original picture and is copied next to the exe.)
+
+With NSIS 3.x installed, build both release artifacts in `installer/artifacts`:
+```
+installer/build-installer.ps1
+```
 
 ## Run
 ```

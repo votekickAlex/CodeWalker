@@ -34,6 +34,7 @@ namespace PropViewer
         public List<string> favCategories = new List<string>();  // favorite ytyp
         public List<string> favProps = new List<string>();       // favorite archetypes
         public List<string> customPaths = new List<string>();    // extra folders / .rpf files / loose files with custom props
+        public bool customPathsSet;                              // false until the user edits the list (default source is added once)
         public List<string> customDisabled = new List<string>(); // sources from customPaths that are switched off
         public Dictionary<string, bool> filters = new Dictionary<string, bool>();   // filter id -> on/off
     }
@@ -46,6 +47,7 @@ namespace PropViewer
 
         // Shown when nothing is saved yet. The last used paths are remembered in settings.json and win over these defaults.
         const string DefaultGtaFolder = "G:/Steam/steamapps/common/Grand Theft Auto V";
+        const string DefaultCustomPath = @"G:\Steam\steamapps\common\Grand Theft Auto V\mods\update\x64\dlcpacks";
 
         public static AppSettings Settings = new AppSettings();
 
@@ -62,7 +64,7 @@ namespace PropViewer
             get
             {
                 var v = typeof(Program).Assembly.GetName().Version;
-                return v.Major + "." + v.Minor + (v.Build > 0 ? "." + v.Build : "");
+                return v.Major + "." + v.Minor + "." + v.Build;
             }
         }
 
@@ -150,11 +152,18 @@ namespace PropViewer
 
             if (Settings.filters == null) Settings.filters = new Dictionary<string, bool>();
             if (Settings.customPaths == null) Settings.customPaths = new List<string>();
+            bool addedDefaultCustom = false;
+            if (!Settings.customPathsSet && Settings.customPaths.Count == 0)
+            {
+                Settings.customPaths.Add(DefaultCustomPath);       // pre-added source, can be removed in Custom content
+                addedDefaultCustom = true;
+            }
             if (Settings.customDisabled == null) Settings.customDisabled = new List<string>();
             if (Settings.favCategories == null) Settings.favCategories = new List<string>();
             if (Settings.favProps == null) Settings.favProps = new List<string>();
             if (string.IsNullOrWhiteSpace(Settings.gtaFolder)) Settings.gtaFolder = NormalizePath(DefaultGtaFolder);
             if (string.IsNullOrWhiteSpace(Settings.exportFolder)) Settings.exportFolder = Path.Combine(BaseDir, "output");
+            if (addedDefaultCustom) SaveSettings();
         }
 
         public static void SaveSettings()
