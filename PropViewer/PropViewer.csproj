@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AssemblyName>PropViewer</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <RootNamespace>PropViewer</RootNamespace>
+    <Version>1.9.9</Version>
+    <Product>Prop Viewer</Product>
+    <AssemblyTitle>Prop Viewer</AssemblyTitle>
+    <Description>Prop Viewer by !votekickPanda</Description>
+    <Company>!votekickPanda</Company>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeWalker.Core\CodeWalker.Core.csproj" />
+    <ProjectReference Include="..\CodeWalker\CodeWalker.csproj" />
+    <PackageReference Include="SharpDX" Version="4.2.0" />
+    <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
+    <PackageReference Include="SharpDX.Mathematics" Version="4.2.0" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="app.ico" CopyToOutputDirectory="PreserveNewest" Condition="Exists('app.ico')" />
+    <Content Include="logo.png" CopyToOutputDirectory="PreserveNewest" Condition="Exists('logo.png')" />
+    <ShaderFiles Include="..\Shaders\*.cso" />
+    <EmbeddedResource Include="app.ico" />
+  </ItemGroup>
+
+  <!-- The renderer loads its compiled shaders from the "Shaders" folder next to the exe,
+       and the core library reads strings.txt from the folder of its dll. -->
+  <Target Name="CopyRuntimeFiles" AfterTargets="Build">
+    <Copy SourceFiles="@(ShaderFiles)" DestinationFolder="$(OutDir)Shaders" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\CodeWalker.Core\strings.txt"
+          DestinationFolder="$(OutDir)"
+          Condition="Exists('..\CodeWalker.Core\strings.txt') And !Exists('$(OutDir)strings.txt')" />
+    <Copy SourceFiles="..\CodeWalker.Core\ShadersGen9Conversion.xml"
+          DestinationFolder="$(OutDir)"
+          Condition="Exists('..\CodeWalker.Core\ShadersGen9Conversion.xml') And !Exists('$(OutDir)ShadersGen9Conversion.xml')" />
+  </Target>
+
+</Project>

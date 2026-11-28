@@ -1,0 +1,1159 @@
+using CodeWalker.GameFiles;
+using CodeWalker.Rendering;
+using CodeWalker.World;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Forms;
+using Matrix = SharpDX.Matrix;
+using Quaternion = SharpDX.Quaternion;
+using Vector3 = SharpDX.Vector3;
+
+namespace PropViewer
+{
+    /// <summary>
+    /// Borderless child form that owns the DirectX swap chain. It is placed inside the right panel
+    /// of the main window, so categories, archetypes and the 3D preview live in one window.
+    /// </summary>
+    internal class ModelStats
+    {
+        public PropItem Item;
+        public long[] Tris = new long[4];      // per LOD level: 0 = high, 1 = med, 2 = low, 3 = very low
+        public long[] Verts = new long[4];
+        public int[] Geoms = new int[4];
+    }
+
+    internal class PreviewForm : Form, DXForm
+    {
+        public Form Form { get { return this; } }   // for DXForm / DXManager use
+
+        readonly Renderer renderer;
+        readonly GameFileCache cache;
+        readonly Camera camera;
+        readonly Entity camEntity = new Entity();
+        readonly Stopwatch frameTimer = new Stopwatch();
+
+        volatile bool formOpen;
+        volatile bool sceneReady;
+        bool rendererStarted;
+
+        // the selected prop: set from the UI thread, picked up by the render thread
+        volatile PropItem pending;
+        PropItem active;
+        YdrFile ydr;
+        YftFile yft;
+        bool fitDone;
+        DateTime requestStart;
+        DateTime nextRequest;
+
+        // custom texture dictionary, mesh overlay
+        YtdFile txd;
+        bool txdTried;
+        string loadError;
+        DrawableBase curDrawable;
+        List<VertexTypePC> wireVerts;
+        public volatile bool UseHdr;           // false: the background has exactly the chosen colour
+        volatile int bgR = 181, bgG = 234, bgB = 215;
+        volatile bool bgDirty = true;
+
+        public void SetBackground(int r, int g, int b)
+        {
+            bgR = r; bgG = g; bgB = b;
+            bgDirty = true;
+        }
+
+        // The background is the clear colour of the DirectX manager; its setter is private, so it is set by reflection
+        void ApplyBackground()
+        {
+            try
+            {
+                var prop = typeof(DXManager).GetProperty("clearcolour");
+                var setter = prop != null ? prop.GetSetMethod(true) : null;
+                if (setter != null)
+                    setter.Invoke(renderer.DXMan, new object[] { new SharpDX.Color((byte)bgR, (byte)bgG, (byte)bgB, (byte)255) });
+            }
+            catch { }
+        }
+
+        public volatile bool ShowWire;
+        public volatile bool ShowCollision;
+        public volatile bool ShowSkeleton;
+        public volatile bool ShowBounds;
+        public volatile int ColourMode;        // 0 = normal drawing, 1..3 = vertex colour 1..3
+        List<VertexTypePC> boundsVerts;
+
+        // orthographic view (views from one side); any turning of the view switches back to perspective
+        volatile bool ortho;
+        float orthoSize = 1.0f;      // visible height in meters
+        float orthoDist = 5.0f;      // camera distance (fixed while orthographic)
+        float orthoRad = 1.0f;       // radius of the model, for the depth range
+
+        public bool IsOrtho { get { return ortho; } }
+
+        void ExitOrtho()
+        {
+            if (!ortho) return;
+            ortho = false;
+            // perspective distance that shows the same height as the orthographic view did
+            float tv = (float)Math.Tan(Math.Max(0.1f, camera.FieldOfView) * 0.5f);
+            float d = Math.Max(0.05f, orthoSize / (2.0f * tv));
+            camera.TargetDistance = d;
+            camera.CurrentDistance = d;
+            camera.UpdateProj = true;
+        }
+
+        // Replaces the perspective projection of the camera by an orthographic one (after camera.Update)
+        void ApplyOrtho()
+        {
+            if (!ortho) return;
+            float size = Math.Max(0.001f, orthoSize);
+            float aspect = Math.Max(0.1f, camera.AspectRatio);
+            float zr = Math.Max(0.5f, orthoRad);
+            float nearV = Math.Max(0.01f, orthoDist - 4.0f * zr);
+            float farV = orthoDist + 4.0f * zr;
+            camera.ProjMatrix = Matrix.OrthoRH(aspect * size, size, farV, nearV);   // far first: the renderer uses reversed depth
+            camera.ViewProjMatrix = Matrix.Multiply(camera.ViewMatrix, camera.ProjMatrix);
+            camera.ViewProjInvMatrix = Matrix.Invert(camera.ViewProjMatrix);
+            camera.ViewFrustum.Update(ref camera.ViewProjMatrix);
+            camera.ViewFrustum.Position = camera.Position;
+        }
+        volatile bool viewRequested;
+        float reqHeading, reqPitch;
+
+        public string ColourText
+        {
+            get { return ColourMode == 0 ? "Vertex colour: off" : "Vertex colour " + ColourMode; }
+        }
+
+        public void CycleColourMode()
+        {
+            ColourMode = (ColourMode + 1) % 4;
+        }
+
+        // Looks at the model from one side (heading: compass angle of the camera, 0 = +X, 90 = +Y; pitch in radians)
+        public void SetView(float headingDegrees, float pitch)
+        {
+            reqHeading = headingDegrees;
+            reqPitch = pitch;
+            viewRequested = true;
+            if (pitch > 1.0f) viewName = "top";                 // [RENDER] used for the name of the file
+            else if (pitch < -1.0f) viewName = "bottom";
+            else if (Math.Abs(headingDegrees - 270.0f) < 1.0f) viewName = "front";
+            else if (Math.Abs(headingDegrees - 90.0f) < 1.0f) viewName = "back";
+            else if (Math.Abs(headingDegrees - 180.0f) < 1.0f) viewName = "left";
+            else viewName = "right";
+        }
+
+        // Turns the view by the given angles (radians), like the numpad 4 / 6 / 8 / 2 keys in Blender
+        public void Orbit(float yaw, float pitch)
+        {
+            if (!sceneReady) return;
+            float sens = camera.Sensitivity;
+            if (sens <= 0.0f) return;
+            ExitOrtho();
+            camera.MouseRotate((int)Math.Round(yaw / sens), (int)Math.Round(pitch / sens));
+        }
+        public volatile ModelStats Stats;      // triangle counts of the model that is shown
+        PropItem statsItem;
+
+        // level of detail that is shown (the renderer would otherwise draw all levels on top of each other)
+        static readonly string[] LodNames = { "High", "Med", "Low", "VLow" };
+        DrawableModel[][] lodModels;
+        int lod;
+        bool lodDirty;
+        volatile bool lodCycleRequested;
+        public volatile int CurrentLod;
+        public volatile string LodText = "LOD: -";
+        public volatile bool LodChanged;      // true when the shown LOD is not the default one
+        int lodDefault;
+
+        public void CycleLod()
+        {
+            lodCycleRequested = true;
+        }
+
+        bool lButton, rButton;
+        int mouseX, mouseY;
+
+        public volatile string StatusText = "";
+
+        public string RendererStatus
+        {
+            get
+            {
+                try { return renderer.GetStatusText(); }
+                catch { return ""; }
+            }
+        }
+
+        public PreviewForm(GameFileCache gameFileCache)
+        {
+            cache = gameFileCache;
+
+            TopLevel = false;
+            FormBorderStyle = FormBorderStyle.None;
+            Dock = DockStyle.Fill;
+            BackColor = System.Drawing.Color.FromArgb(51, 102, 153);
+
+            renderer = new Renderer(this, cache);
+            camera = renderer.camera;
+
+            MouseDown += OnMouseDown;
+            MouseUp += OnMouseUp;
+            MouseMove += OnMouseMove;
+            MouseDoubleClick += (s, e) => ResetView();
+        }
+
+        // Call after the form has been added to its parent and shown, so the swap chain gets its final size.
+        public bool StartRenderer()
+        {
+            if (rendererStarted) return true;
+            if (!renderer.Init()) return false;
+
+            renderer.controllightdir = true;      // simple fixed light, no sky, no weather
+            renderer.renderskydome = false;
+            renderer.renderclouds = false;
+            renderer.rendermoon = false;
+            renderer.rendercollisionmeshes = false;
+            renderer.renderskeletons = false;
+            renderer.renderfragwindows = false;
+            renderer.SelectionFlagsTestAll = true;
+
+            rendererStarted = true;
+            renderer.Start();                     // InitScene + render loop
+            return true;
+        }
+
+        public void Shutdown()
+        {
+            try { Close(); } catch { }
+        }
+
+        public void ShowProp(PropItem item)
+        {
+            pending = item;
+        }
+
+        public void ResetView()
+        {
+            fitDone = false;
+        }
+
+        volatile bool focusRequested;
+
+        // F: centers the prop and fits it into the view again, the rotation (and perspective / orthographic) stays
+        public void FocusProp()
+        {
+            focusRequested = true;
+        }
+
+        // Axes of the camera in model space (x = right, y = up, z = towards the viewer), for the axes gizmo
+        public bool TryGetViewBasis(out Vector3 x, out Vector3 y, out Vector3 z)
+        {
+            x = y = z = Vector3.Zero;
+            if (!sceneReady) return false;
+            var vd = camera.ViewDirection;
+            var up = camera.UpDirection;
+            if (vd.LengthSquared() < 1e-6f) return false;
+            z = Vector3.Normalize(-vd);
+            x = Vector3.Cross(up, z);
+            if (x.LengthSquared() < 1e-8f) return false;
+            x.Normalize();
+            y = Vector3.Cross(z, x);
+            return true;
+        }
+
+        public void Zoom(int delta)
+        {
+            if (delta == 0 || !sceneReady || captureJob != null) return;
+            if (ortho)
+            {
+                float v = delta < 0 ? 1.1f : 1.0f / 1.1f;
+                orthoSize = Math.Min(5000.0f, Math.Max(0.001f, orthoSize * v));
+            }
+            else camera.MouseZoom(delta);
+        }
+
+        // ---------- DXForm ----------
+
+        public void InitScene(Device device)
+        {
+            int width = Math.Max(1, ClientSize.Width);
+            int height = Math.Max(1, ClientSize.Height);
+
+            try
+            {
+                renderer.DeviceCreated(device, width, height);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error loading shaders!\n" + ex, "Prop Viewer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            camera.FollowEntity = camEntity;
+            camEntity.Position = Vector3.Zero;
+            camEntity.Orientation = Quaternion.LookAtLH(Vector3.Zero, Vector3.Up, Vector3.ForwardLH);
+            camera.TargetDistance = 2.0f;
+            camera.CurrentDistance = 2.0f;
+            camera.TargetRotation.Y = 0.2f;
+            camera.CurrentRotation.Y = 0.2f;
+            camera.TargetRotation.X = 0.5f * (float)Math.PI;
+            camera.CurrentRotation.X = 0.5f * (float)Math.PI;
+
+            renderer.shaders.deferred = false;
+
+            sceneReady = true;
+            formOpen = true;
+            new Thread(ContentThread) { IsBackground = true }.Start();
+
+            frameTimer.Start();
+        }
+
+        public void CleanupScene()
+        {
+            formOpen = false;
+            sceneReady = false;
+            renderer.DeviceDestroyed();
+        }
+
+        public void BuffersResized(int w, int h)
+        {
+            if (!sceneReady) return;
+            renderer.BuffersResized(w, h);
+        }
+
+        public void RenderScene(DeviceContext context)
+        {
+            float elapsed = (float)frameTimer.Elapsed.TotalSeconds;
+            frameTimer.Restart();
+
+            if (!Monitor.TryEnter(renderer.RenderSyncRoot, 50)) return;   // couldn't get a lock, try again next time
+            try
+            {
+                cache.BeginFrame();
+
+                var cjob = captureJob;      // [RENDER] the viewport must have the size of the picture, not of the window
+                if (cjob != null) context.Rasterizer.SetViewport(0, 0, cjob.W, cjob.H);
+
+                renderer.shaders.hdr = UseHdr;
+                if (bgDirty) { bgDirty = false; ApplyBackground(); }
+
+                renderer.rendercollisionmeshes = ShowCollision;
+                renderer.rendercollisionmeshlayerdrawable = ShowCollision;
+                renderer.renderskeletons = ShowSkeleton;
+                int cm = ColourMode;
+                renderer.shaders.RenderMode = cm == 0 ? WorldRenderMode.Default : WorldRenderMode.VertexColour;
+                if (cm > 0) renderer.shaders.RenderVertexColourIndex = cm;
+
+                renderer.Update(elapsed, mouseX, mouseY);
+                ApplyOrtho();
+
+                renderer.BeginRender(context);
+                if (UseHdr) ClearHdrBackground(context);
+
+                renderer.RenderSkyAndClouds();
+
+                RenderProp();
+
+                renderer.RenderQueued();
+
+                bool wire = ShowWire && wireVerts != null && wireVerts.Count > 0;
+                bool box = ShowBounds && boundsVerts != null && boundsVerts.Count > 0;
+                if (wire || box)
+                {
+                    // lines drawn over the model, without depth test so every edge is visible
+                    if (wire) renderer.SelectionLineVerts.AddRange(wireVerts);
+                    if (box) renderer.SelectionLineVerts.AddRange(boundsVerts);
+                    renderer.RenderSelectionGeometry(CodeWalker.MapSelectionMode.MloInstance);
+                }
+
+                renderer.RenderFinalPass();
+
+                renderer.EndRender();
+
+                CaptureStep(context);       // [RENDER]
+            }
+            finally
+            {
+                Monitor.Exit(renderer.RenderSyncRoot);
+            }
+        }
+
+        public bool ConfirmQuit()
+        {
+            return true;
+        }
+
+        // ---------- content loading ----------
+
+        void ContentThread()
+        {
+            while (formOpen && !IsDisposed)
+            {
+                bool pendingWork = false;
+                try
+                {
+                    if (cache != null && cache.IsInited)
+                    {
+                        if (!renderer.timecycle.Inited)
+                        {
+                            renderer.timecycle.Init(cache, s => { });
+                            renderer.timecycle.SetTime(renderer.timeofday);
+                        }
+                        pendingWork |= cache.ContentThreadProc();
+                    }
+                    pendingWork |= renderer.ContentThreadProc();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Content thread: " + ex.Message);
+                }
+
+                if (!pendingWork) Thread.Sleep(1);
+            }
+        }
+
+        // ---------- drawing the selected prop (render thread) ----------
+
+        void RenderProp()
+        {
+            var p = pending;
+            if (p != null && !ReferenceEquals(p, active))
+            {
+                active = p;
+                ydr = null;
+                yft = null;
+                txd = null;
+                txdTried = false;
+                wireVerts = null;
+                boundsVerts = null;
+                curDrawable = null;
+                loadError = null;
+                fitDone = false;
+                statsItem = null;
+                Stats = null;
+                lodModels = null;
+                LodText = "LOD: -";
+                requestStart = DateTime.UtcNow;
+                nextRequest = DateTime.MinValue;
+            }
+
+            if (active == null)
+            {
+                StatusText = "";
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+
+            // texture dictionary that comes with custom content
+            if (active.Txd != null && !txdTried)
+            {
+                txdTried = true;
+                try
+                {
+                    var t = active.Txd.Load<YtdFile>(13);
+                    if (t != null && t.TextureDict != null) { t.Loaded = true; txd = t; }
+                }
+                catch { }
+            }
+            TextureDictionary txdExtra = txd != null ? txd.TextureDict : null;
+
+            DrawableBase drawn = null;
+
+            if (!active.Fragment)
+            {
+                if (ydr == null && active.Custom != null)
+                {
+                    if (loadError == null)
+                    {
+                        try
+                        {
+                            var f = active.Custom.Load<YdrFile>(165);
+                            if (f != null && f.Drawable != null) { f.Loaded = true; ydr = f; }
+                            else loadError = "Could not read the drawable";
+                        }
+                        catch (Exception ex) { loadError = ex.Message; }
+                    }
+                }
+                else if (active.Custom == null && (ydr == null || (!ydr.Loaded && now >= nextRequest)))
+                {
+                    var f = cache.GetYdr(active.FileHash);
+                    if (f != null) ydr = f;
+                    nextRequest = now.AddSeconds(1.0);
+                }
+
+                if (ydr != null && ydr.Loaded && ydr.Drawable != null)
+                {
+                    drawn = ydr.Drawable;
+                    PrepareDrawable(drawn);
+                    renderer.RenderDrawable(ydr.Drawable, active.Arch, null, active.FileHash, txdExtra, null, null);
+                }
+            }
+            else
+            {
+                if (yft == null && active.Custom != null)
+                {
+                    if (loadError == null)
+                    {
+                        try
+                        {
+                            var f = active.Custom.Load<YftFile>(162);
+                            if (f != null && f.Fragment != null) { f.Loaded = true; yft = f; }
+                            else loadError = "Could not read the fragment";
+                        }
+                        catch (Exception ex) { loadError = ex.Message; }
+                    }
+                }
+                else if (active.Custom == null && (yft == null || (!yft.Loaded && now >= nextRequest)))
+                {
+                    var f = cache.GetYft(active.FileHash);
+                    if (f != null) yft = f;
+                    nextRequest = now.AddSeconds(1.0);
+                }
+
+                if (yft != null && yft.Loaded && yft.Fragment != null)
+                {
+                    drawn = yft.Fragment.Drawable;
+                    PrepareDrawable(drawn);
+                    renderer.RenderFragment(active.Arch, null, yft.Fragment, active.FileHash, null);
+                }
+            }
+
+            if (drawn != null)
+            {
+                curDrawable = drawn;
+                if (ShowWire && wireVerts == null) wireVerts = BuildWire(lodModels != null ? lodModels[lod] : null);
+                StatusText = "";
+            }
+            else if (loadError != null)
+            {
+                StatusText = "Could not load the model: " + loadError;
+            }
+            else
+            {
+                StatusText = (now - requestStart).TotalSeconds > 20.0 ? "Could not load the model" : "Loading model...";
+            }
+        }
+
+        static void CountModels(DrawableModel[] models, out long tris, out long verts, out int geoms)
+        {
+            tris = 0; verts = 0; geoms = 0;
+            if (models == null) return;
+            foreach (var m in models)
+            {
+                if (m == null || m.Geometries == null) continue;
+                foreach (var g in m.Geometries)
+                {
+                    if (g == null) continue;
+                    tris += g.TrianglesCount > 0 ? (long)g.TrianglesCount : (long)(g.IndicesCount / 3);
+                    verts += g.VerticesCount;
+                    geoms++;
+                }
+            }
+        }
+
+        // The models of every level of detail: 0 = high, 1 = med, 2 = low, 3 = very low
+        static DrawableModel[][] GetLodModels(DrawableBase d)
+        {
+            var res = new DrawableModel[4][];
+            var block = d.DrawableModels;
+            if (block != null)
+            {
+                res[0] = block.High;
+                res[1] = block.Med;
+                res[2] = block.Low;
+                res[3] = block.VLow;
+            }
+            bool any = false;
+            for (int i = 0; i < 4; i++) if (res[i] != null && res[i].Length > 0) any = true;
+            if (!any) res[0] = d.AllModels;
+            return res;
+        }
+
+        bool HasLod(int i)
+        {
+            return lodModels != null && lodModels[i] != null && lodModels[i].Length > 0;
+        }
+
+        // Called every frame before the model is drawn: frames the camera, counts triangles, applies the LOD choice
+        void PrepareDrawable(DrawableBase d)
+        {
+            curDrawable = d;
+
+            if (focusRequested && lodModels != null)
+            {
+                focusRequested = false;
+                FitForCapture(1.12f);
+            }
+            focusRequested = false;
+
+            if (!fitDone)
+            {
+                FitCamera(active, d);
+                fitDone = true;
+            }
+
+            if (viewRequested)
+            {
+                viewRequested = false;
+                FitCamera(active, d, reqHeading, reqPitch);
+            }
+
+            if (!ReferenceEquals(statsItem, active))
+            {
+                statsItem = active;
+                lodModels = GetLodModels(d);
+                Stats = ComputeStats(active, lodModels);
+                lod = 0;
+                for (int i = 0; i < 4; i++) if (HasLod(i)) { lod = i; break; }
+                lodDefault = lod;
+                lodDirty = true;
+            }
+
+            if (lodCycleRequested)
+            {
+                lodCycleRequested = false;
+                for (int k = 1; k <= 4; k++)
+                {
+                    int j = (lod + k) % 4;
+                    if (HasLod(j)) { lod = j; break; }
+                }
+                lodDirty = true;
+            }
+
+            if (lodDirty)
+            {
+                lodDirty = false;
+                // models of the other levels are flagged "do not draw"
+                renderer.SelectionModelDrawFlags.Clear();
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == lod || lodModels[i] == null) continue;
+                    foreach (var m in lodModels[i])
+                        if (m != null) renderer.SelectionModelDrawFlags[m] = false;
+                }
+                wireVerts = null;
+
+                int count = 0, pos = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!HasLod(i)) continue;
+                    count++;
+                    if (i <= lod) pos = count;
+                }
+                CurrentLod = lod;
+                LodChanged = lod != lodDefault;
+                LodText = "LOD: " + LodNames[lod] + (count > 1 ? "  (" + pos + "/" + count + ")" : "");
+            }
+        }
+
+        // The 12 edges of a box, black
+        static List<VertexTypePC> BuildBox(Vector3 mn, Vector3 mx)
+        {
+            var res = new List<VertexTypePC>();
+            const uint black = 0xFF000000;
+            var c = new Vector3[8];
+            for (int i = 0; i < 8; i++)
+                c[i] = new Vector3((i & 1) == 0 ? mn.X : mx.X, (i & 2) == 0 ? mn.Y : mx.Y, (i & 4) == 0 ? mn.Z : mx.Z);
+            int[] edges = { 0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7 };
+            for (int i = 0; i < edges.Length; i++)
+                res.Add(new VertexTypePC { Position = c[edges[i]], Colour = black });
+            return res;
+        }
+
+        static ModelStats ComputeStats(PropItem item, DrawableModel[][] lods)
+        {
+            var st = new ModelStats { Item = item };
+            try
+            {
+                for (int i = 0; i < 4; i++) CountModels(lods[i], out st.Tris[i], out st.Verts[i], out st.Geoms[i]);
+            }
+            catch { }
+            return st;
+        }
+
+        // Every triangle edge of the given models, each edge once
+        static List<VertexTypePC> BuildWire(DrawableModel[] models)
+        {
+            var res = new List<VertexTypePC>();
+            if (models == null) return res;
+
+            uint col = (uint)new SharpDX.Color(0x1D, 0x4C, 0x48, 255).ToRgba();
+            const int maxVerts = 800000;
+
+            foreach (var m in models)
+            {
+                if (m == null || m.Geometries == null) continue;
+                foreach (var g in m.Geometries)
+                {
+                    if (g == null) continue;
+                    var vd = g.VertexData;
+                    var ib = g.IndexBuffer;
+                    if (vd == null || ib == null || vd.VertexBytes == null || ib.Indices == null) continue;
+
+                    int stride = vd.VertexStride;
+                    int vc = vd.VertexCount;
+                    var bytes = vd.VertexBytes;
+                    var idx = ib.Indices;
+                    if (stride < 12 || (long)vc * stride > bytes.Length) continue;
+
+                    var seen = new HashSet<long>();
+                    for (int t = 0; t + 2 < idx.Length && res.Count < maxVerts; t += 3)
+                    {
+                        int a = idx[t], b = idx[t + 1], c = idx[t + 2];
+                        if (a >= vc || b >= vc || c >= vc || a == b || b == c || a == c) continue;
+                        AddEdge(res, seen, bytes, stride, a, b, col);
+                        AddEdge(res, seen, bytes, stride, b, c, col);
+                        AddEdge(res, seen, bytes, stride, c, a, col);
+                    }
+                }
+            }
+            return res;
+        }
+
+        static void AddEdge(List<VertexTypePC> list, HashSet<long> seen, byte[] bytes, int stride, int a, int b, uint col)
+        {
+            long key = a < b ? ((long)a << 20) | (long)b : ((long)b << 20) | (long)a;
+            if (!seen.Add(key)) return;
+            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, a), Colour = col });
+            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, b), Colour = col });
+        }
+
+        static Vector3 ReadPos(byte[] bytes, int stride, int i)
+        {
+            int o = i * stride;
+            return new Vector3(BitConverter.ToSingle(bytes, o), BitConverter.ToSingle(bytes, o + 4), BitConverter.ToSingle(bytes, o + 8));
+        }
+
+        // Direction (in model space) from the target to the camera for the given camera rotation.
+        // Uses the same formula as the camera itself, including the orientation of the follow entity.
+        Vector3 CameraDirection(float rx, float ry)
+        {
+            float cry = (float)Math.Cos(ry);
+            var local = new Vector3(-(float)Math.Sin(-rx) * cry, (float)Math.Sin(ry), -(float)Math.Cos(-rx) * cry);
+            return Vector3.Transform(local, camEntity.Orientation);
+        }
+
+        static float WrapAngle(float a)
+        {
+            while (a > Math.PI) a -= 2.0f * (float)Math.PI;
+            while (a <= -Math.PI) a += 2.0f * (float)Math.PI;
+            return a;
+        }
+
+        // Camera yaw that puts the camera at the given compass heading around the model (degrees, 0 = +X, 90 = +Y)
+        float YawForHeading(float degrees)
+        {
+            float target = degrees * (float)Math.PI / 180.0f;
+            float best = 0.0f, bestDiff = float.MaxValue;
+            const int steps = 720;
+            for (int i = 0; i < steps; i++)
+            {
+                float rx = i * 2.0f * (float)Math.PI / steps;
+                var v = CameraDirection(rx, 0.0f);
+                float diff = Math.Abs(WrapAngle((float)Math.Atan2(v.Y, v.X) - target));
+                if (diff < bestDiff) { bestDiff = diff; best = rx; }
+            }
+            return best;
+        }
+
+        // Picks a viewing angle that suits the shape and zooms so the whole bounding box is visible.
+        void FitCamera(PropItem item, DrawableBase drawable, float headingOverride = float.NaN, float pitchOverride = float.NaN)
+        {
+            Vector3 bmin, bmax;
+            var a = item.Arch;
+            if (a != null && (a.BBMax - a.BBMin).LengthSquared() > 1e-8f)
+            {
+                bmin = a.BBMin;
+                bmax = a.BBMax;
+            }
+            else if (drawable != null)
+            {
+                var c = drawable.BoundingCenter;
+                float r = Math.Max(0.01f, drawable.BoundingSphereRadius);
+                bmin = c - new Vector3(r);
+                bmax = c + new Vector3(r);
+            }
+            else
+            {
+                bmin = new Vector3(-1.0f);
+                bmax = new Vector3(1.0f);
+            }
+
+            Vector3 center = (bmin + bmax) * 0.5f;
+            Vector3 size = bmax - bmin;
+            boundsVerts = BuildBox(bmin, bmax);
+
+            // viewing angle: three-quarter view from the front side; flat things are shown face-on
+            float heading = 235.0f;    // camera position around the model (0 = +X, 90 = +Y); most props face -Y
+            float pitch = 0.35f;       // radians above the horizon
+            float sx = Math.Max(size.X, 0.0001f), sy = Math.Max(size.Y, 0.0001f), sz = Math.Max(size.Z, 0.0001f);
+            if (sy <= sx && sy <= sz && sy < 0.2f * Math.Max(sx, sz)) { heading = 260.0f; pitch = 0.15f; }          // thin along Y: doors, signs, pictures
+            else if (sx <= sy && sx <= sz && sx < 0.2f * Math.Max(sy, sz)) { heading = 190.0f; pitch = 0.15f; }     // thin along X
+            else if (sz <= sx && sz <= sy && sz < 0.2f * Math.Max(sx, sy)) { heading = 235.0f; pitch = 1.1f; }      // lies flat: mats, floors
+
+            if (!float.IsNaN(headingOverride)) heading = headingOverride;
+            if (!float.IsNaN(pitchOverride)) pitch = pitchOverride;
+
+            float rotX = YawForHeading(heading);
+            camera.TargetRotation.X = rotX;
+            camera.CurrentRotation.X = rotX;
+            camera.TargetRotation.Y = pitch;
+            camera.CurrentRotation.Y = pitch;
+
+            // distance at which every corner of the bounding box is inside the view with a small margin
+            Vector3 vd = Vector3.Normalize(-CameraDirection(rotX, pitch));
+            Vector3 rt = Vector3.Normalize(Vector3.Cross(vd, Vector3.UnitZ));
+            Vector3 up = Vector3.Normalize(Vector3.Cross(rt, vd));
+            float tv = (float)Math.Tan(Math.Max(0.1f, camera.FieldOfView) * 0.5f);
+            float th = tv * Math.Max(0.1f, camera.AspectRatio);
+            const float margin = 1.12f;
+
+            float dist = 0.05f;
+            float maxX = 0.0f, maxY = 0.0f;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new Vector3(
+                    (i & 1) == 0 ? -size.X * 0.5f : size.X * 0.5f,
+                    (i & 2) == 0 ? -size.Y * 0.5f : size.Y * 0.5f,
+                    (i & 4) == 0 ? -size.Z * 0.5f : size.Z * 0.5f);
+                float x = Vector3.Dot(corner, rt);
+                float y = Vector3.Dot(corner, up);
+                float z = Vector3.Dot(corner, vd);      // depth along the view direction
+                maxX = Math.Max(maxX, Math.Abs(x));
+                maxY = Math.Max(maxY, Math.Abs(y));
+                dist = Math.Max(dist, Math.Abs(x) * margin / th - z);
+                dist = Math.Max(dist, Math.Abs(y) * margin / tv - z);
+            }
+
+            camEntity.Position = center;
+            if (!float.IsNaN(headingOverride))
+            {
+                // a view from one side: orthographic, as in Blender
+                float aspect = Math.Max(0.1f, camera.AspectRatio);
+                orthoSize = Math.Max(0.01f, Math.Max(2.0f * maxY * margin, 2.0f * maxX * margin / aspect));
+                orthoRad = Math.Max(0.5f, size.Length() * 0.5f);
+                orthoDist = Math.Max(dist, orthoRad * 2.0f);
+                camera.TargetDistance = orthoDist;
+                camera.CurrentDistance = orthoDist;
+                ortho = true;
+            }
+            else
+            {
+                ortho = false;
+                camera.TargetDistance = dist;
+                camera.CurrentDistance = dist;
+            }
+            camera.UpdateProj = true;
+        }
+
+        // ====================================================================
+        //  [RENDER] rendering of the prop into an image file (see RenderJob.cs)
+        // ====================================================================
+
+        volatile RenderJob captureJob;
+        string viewName;                      // name of the view from one side: front, back, left, right, top, bottom
+
+        public bool Capturing { get { return captureJob != null; } }
+        public string ViewName { get { return ortho ? viewName : null; } }
+
+        // UI thread: the 3D surface gets the size of the picture (the window keeps its size)
+        public void BeginCapture(RenderJob job)
+        {
+            job.SavedHdr = UseHdr;
+            job.SavedR = bgR; job.SavedG = bgG; job.SavedB = bgB;
+            captureJob = job;
+            try
+            {
+                SurfaceSizer.Resize(renderer.DXMan, job.W, job.H);
+                BuffersResized(job.W, job.H);          // the renderer (camera, HDR buffers) follows
+            }
+            catch
+            {
+                captureJob = null;
+                try { SurfaceSizer.RestoreToWindow(renderer.DXMan); } catch { }
+                throw;
+            }
+        }
+
+        // UI thread: back to the size of the window
+        public void EndCapture()
+        {
+            captureJob = null;
+            SurfaceSizer.RestoreToWindow(renderer.DXMan);
+        }
+
+        public string SurfaceText
+        {
+            get
+            {
+                try { var bb = renderer.DXMan.backbuffer; return bb.Description.Width + " x " + bb.Description.Height; }
+                catch { return "-"; }
+            }
+        }
+
+        void SaveCamera(RenderJob job)
+        {
+            job.CamPos = camEntity.Position;
+            job.CamTargetDist = camera.TargetDistance;
+            job.CamCurrentDist = camera.CurrentDistance;
+            job.WasOrtho = ortho;
+            job.OrthoSize = orthoSize;
+            job.OrthoDist = orthoDist;
+            job.OrthoRad = orthoRad;
+        }
+
+        void RestoreCamera(RenderJob job)
+        {
+            camEntity.Position = job.CamPos;
+            camera.TargetDistance = job.CamTargetDist;
+            camera.CurrentDistance = job.CamCurrentDist;
+            ortho = job.WasOrtho;
+            orthoSize = job.OrthoSize;
+            orthoDist = job.OrthoDist;
+            orthoRad = job.OrthoRad;
+            camera.UpdateProj = true;
+        }
+
+        // positions of all vertices of the models
+        static List<Vector3> CollectPositions(DrawableModel[] models)
+        {
+            var res = new List<Vector3>();
+            if (models == null) return res;
+            foreach (var m in models)
+            {
+                if (m == null || m.Geometries == null) continue;
+                foreach (var g in m.Geometries)
+                {
+                    if (g == null || g.VertexData == null || g.VertexData.VertexBytes == null) continue;
+                    var vd = g.VertexData;
+                    int stride = vd.VertexStride, vc = vd.VertexCount;
+                    if (stride < 12 || (long)vc * stride > vd.VertexBytes.Length) continue;
+                    for (int i = 0; i < vc; i++) res.Add(ReadPos(vd.VertexBytes, stride, i));
+                }
+            }
+            return res;
+        }
+
+        // Frames the model so that it touches the edges of the picture: the view direction stays, the camera is centered on
+        // what is really drawn (not on the bounding box) and moved so that the widest side just fits.
+        void FitForCapture(float fixedMargin = 0.0f)
+        {
+            // the corners of the bounding box and, to be sure, every vertex of the shown LOD
+            var pts = lodModels != null ? CollectPositions(lodModels[lod]) : new List<Vector3>();
+            {
+                Vector3 mn, mx;
+                var a = active.Arch;
+                if (a != null && (a.BBMax - a.BBMin).LengthSquared() > 1e-8f) { mn = a.BBMin; mx = a.BBMax; }
+                else
+                {
+                    var c = curDrawable.BoundingCenter;
+                    float r = Math.Max(0.01f, curDrawable.BoundingSphereRadius);
+                    mn = c - new Vector3(r); mx = c + new Vector3(r);
+                }
+                for (int i = 0; i < 8; i++)
+                    pts.Add(new Vector3((i & 1) == 0 ? mn.X : mx.X, (i & 2) == 0 ? mn.Y : mx.Y, (i & 4) == 0 ? mn.Z : mx.Z));
+            }
+
+            float rotX = camera.CurrentRotation.X, pitch = camera.CurrentRotation.Y;
+            Vector3 vd = Vector3.Normalize(-CameraDirection(rotX, pitch));
+            Vector3 rt = Vector3.Normalize(Vector3.Cross(vd, Vector3.UnitZ));
+            Vector3 up = Vector3.Normalize(Vector3.Cross(rt, vd));
+
+            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            foreach (var p in pts)
+            {
+                float x = Vector3.Dot(p, rt), y = Vector3.Dot(p, up), z = Vector3.Dot(p, vd);
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+            }
+            Vector3 target = rt * ((minX + maxX) * 0.5f) + up * ((minY + maxY) * 0.5f) + vd * ((minZ + maxZ) * 0.5f);
+
+            float aspect = Math.Max(0.1f, camera.AspectRatio);
+            float tv = (float)Math.Tan(Math.Max(0.1f, camera.FieldOfView) * 0.5f);
+            float th = tv * aspect;
+            // free space around the widest side: 2 %, at least 3 pixels (the lines of the bounding box must not be cut off)
+            var cj = captureJob;
+            int minSide = cj != null ? Math.Min(cj.W, cj.H) : 1024;
+            float margin = fixedMargin > 0.0f ? fixedMargin : 1.0f + Math.Max(0.02f, 3.0f / Math.Max(16, minSide));
+
+            float dist = 0.05f, rad = 0.5f;
+            foreach (var p in pts)
+            {
+                Vector3 rel = p - target;
+                float x = Vector3.Dot(rel, rt), y = Vector3.Dot(rel, up), z = Vector3.Dot(rel, vd);
+                dist = Math.Max(dist, Math.Abs(x) * margin / th - z);
+                dist = Math.Max(dist, Math.Abs(y) * margin / tv - z);
+                rad = Math.Max(rad, rel.Length());
+            }
+
+            camEntity.Position = target;
+            if (ortho)
+            {
+                orthoSize = Math.Max(0.01f, Math.Max((maxY - minY) * margin, (maxX - minX) * margin / aspect));
+                orthoRad = rad;
+                orthoDist = Math.Max(dist, rad * 2.0f);
+                camera.TargetDistance = orthoDist;
+                camera.CurrentDistance = orthoDist;
+            }
+            else
+            {
+                camera.TargetDistance = dist;
+                camera.CurrentDistance = dist;
+            }
+            camera.UpdateProj = true;
+        }
+
+        // what the next frames show: the model with HDR, or the model on black / on white without HDR
+        void ConfigurePass(RenderJob job)
+        {
+            if (job.Hdr && job.Pass == 0)
+            {
+                UseHdr = true;
+                SetBackground(job.Background.R, job.Background.G, job.Background.B);
+                return;
+            }
+            int k = job.Hdr ? job.Pass - 1 : job.Pass;      // 0 = black, 1 = white
+            UseHdr = false;
+            if (k == 0) SetBackground(0, 0, 0); else SetBackground(255, 255, 255);
+        }
+
+        void FinishCapture(RenderJob job, string error)
+        {
+            if (renderer.shaders.HDR != null) renderer.shaders.HDR.LumBlendSpeed = 1.0f;
+            UseHdr = job.SavedHdr;
+            SetBackground(job.SavedR, job.SavedG, job.SavedB);
+            RestoreCamera(job);
+            job.Error = error;
+            job.Stage = 2;
+            job.Done = true;
+        }
+
+        // Called at the end of every frame (render thread): steps through the passes and reads the finished frames
+        void CaptureStep(DeviceContext context)
+        {
+            var job = captureJob;
+            if (job == null || job.Done) return;
+            try
+            {
+                if (renderer.shaders.HDR != null) renderer.shaders.HDR.LumBlendSpeed = 1000.0f;     // the exposure adapts at once
+
+                if (job.Stage == 0)
+                {
+                    var bb = renderer.DXMan.backbuffer;
+                    job.Wait++;
+                    if (bb == null || bb.Description.Width != job.W || bb.Description.Height != job.H ||
+                        Math.Abs(camera.AspectRatio - (float)job.W / job.H) > 0.01f)
+                    {
+                        if (job.Wait % 120 == 0) job.Add("waiting for the new size: surface " + (bb != null ? bb.Description.Width + " x " + bb.Description.Height : "-") + ", aspect " + camera.AspectRatio.ToString("0.###"));
+                        if (job.Wait > 1200) throw new Exception("The 3D surface could not be resized to " + job.W + " x " + job.H + " (it stays at " + (bb != null ? bb.Description.Width + " x " + bb.Description.Height : "-") + ").");
+                        return;
+                    }
+                    if (active == null || curDrawable == null) throw new Exception("No model is shown.");
+
+                    job.Add("surface " + bb.Description.Width + " x " + bb.Description.Height + ", samples " + bb.Description.SampleDescription.Count + ", format " + bb.Description.Format + ", HDR object " + (renderer.shaders.HDR != null));
+                    SaveCamera(job);
+                    FitForCapture();
+                    job.Add("camera fitted, view " + (ortho ? "orthographic" : "perspective"));
+                    job.Stage = 1;
+                    job.Pass = 0;
+                    job.Settle = 0;
+                    ConfigurePass(job);
+                    return;
+                }
+
+                if (job.Stage == 1)
+                {
+                    job.Settle++;
+                    if (job.Settle < (job.W * (long)job.H > 1000000L ? 10 : 6)) return;                     // a few frames until the new settings are in effect
+                    job.Frames[job.Pass] = FrameReader.Read(renderer.DXMan, context);
+                    job.Add("pass " + job.Pass + " read (HDR " + UseHdr + ", HDR object " + (renderer.shaders.HDR != null) + ")");
+                    job.Pass++;
+                    job.Settle = 0;
+                    if (job.Pass < job.PassCount) { ConfigurePass(job); return; }
+                    FinishCapture(job, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                job.Add("exception: " + ex);
+                FinishCapture(job, ex.Message);
+            }
+        }
+
+        // The HDR buffer is cleared by the renderer with a fixed blue (0.2, 0.4, 0.6), whatever background was chosen.
+        // It is cleared again here with the chosen color. (Its field is private, so reflection is used.)
+        System.Reflection.FieldInfo hdrPrimaryField;
+        void ClearHdrBackground(DeviceContext context)
+        {
+            try
+            {
+                var hdr = renderer.shaders.HDR;
+                if (hdr == null) return;
+                if (hdrPrimaryField == null)
+                    hdrPrimaryField = typeof(PostProcessor).GetField("Primary", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var primary = hdrPrimaryField != null ? hdrPrimaryField.GetValue(hdr) as GpuTexture : null;
+                if (primary != null) primary.Clear(context, new SharpDX.Color4(bgR / 255.0f, bgG / 255.0f, bgB / 255.0f, 0.0f));
+            }
+            catch { }
+        }
+
+        // ---------- mouse (UI thread) ----------
+
+        void OnMouseDown(object sender, MouseEventArgs e)
+        {
+            if (captureJob != null) return;
+            if (e.Button == MouseButtons.Left) lButton = true;
+            if (e.Button == MouseButtons.Right) rButton = true;
+            mouseX = e.X;
+            mouseY = e.Y;
+        }
+
+        void OnMouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) lButton = false;
+            if (e.Button == MouseButtons.Right) rButton = false;
+        }
+
+        void OnMouseMove(object sender, MouseEventArgs e)
+        {
+            if (captureJob != null) return;
+            int dx = e.X - mouseX;
+            int dy = e.Y - mouseY;
+
+            if (sceneReady)
+            {
+                if (lButton && (ModifierKeys & Keys.Shift) == Keys.Shift)
+                {
+                    // shift + left mouse: move the view up / down / left / right (the model follows the mouse)
+                    Vector3 bx, by, bz;
+                    if (TryGetViewBasis(out bx, out by, out bz))
+                    {
+                        float k = ortho
+                            ? orthoSize / Math.Max(1, ClientSize.Height)
+                            : 2.0f * camera.CurrentDistance * (float)Math.Tan(Math.Max(0.1f, camera.FieldOfView) * 0.5f) / Math.Max(1, ClientSize.Height);
+                        camEntity.Position = camEntity.Position - bx * (dx * k) + by * (dy * k);
+                    }
+                }
+                else if (lButton)
+                {
+                    ExitOrtho();                                          // turning the view: back to perspective
+                    camera.MouseRotate(dx, dy);                           // rotate the model
+                }
+                if (rButton)                                              // move the light
+                {
+                    renderer.lightdirx += dx * camera.Sensitivity;
+                    renderer.lightdiry += dy * camera.Sensitivity;
+                }
+            }
+
+            mouseX = e.X;
+            mouseY = e.Y;
+        }
+    }
+}
