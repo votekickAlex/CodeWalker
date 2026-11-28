@@ -10,6 +10,17 @@
 - .NET framework 4.5 or newer from [Microsoft](https://www.microsoft.com/net/download/thank-you/net471);
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
+# Prop Viewer:
+Prop Viewer is a standalone tool for browsing GTA:V props: categories (`.ytyp`) on the left, their archetypes in the middle, and a 3D preview on the right. It can render the selected prop to a PNG and export it as `.ydr.xml` / `.yft.xml`.
+
+A ready-to-run build is available on the [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v1.9.9). Unzip it and run `PropViewer.exe`. The requirements are the same as for CodeWalker (GTA:V, .NET Framework 4.8, DirectX 11). The game folder is pre-filled on first launch and can be changed in the window. See `PropViewer/README.txt` in the source tree for the full usage guide.
+
+To build from source:
+```
+dotnet build -c Release PropViewer/PropViewer.csproj
+```
+The executable is written to `PropViewer/bin/Release/net48`.
+
 # App Usage:
 On first startup, the app will prompt to browse for the GTA:V game folder. If you have the Steam version installed
 in the default location `(C:\Program Files (x86)\Steam\SteamApps\common\Grand Theft Auto V)`, then this step will be skipped automatically.
