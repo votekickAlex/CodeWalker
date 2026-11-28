@@ -11,8 +11,8 @@
     <RootNamespace>ManifestChecker</RootNamespace>
     <Product>Manifest checker</Product>
     <AssemblyTitle>Manifest checker</AssemblyTitle>
-    <Description>Manifest checker by !votekickPanda</Description>
-    <Company>!votekickPanda</Company>
+    <Description>Manifest checker by !votekickAlex</Description>
+    <Company>!votekickAlex</Company>
     <Version>1.1.0</Version>
   </PropertyGroup>
 

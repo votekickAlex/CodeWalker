@@ -1,4 +1,4 @@
-Manifest checker v1.1 by !votekickPanda - local web tool
+Manifest checker v1.1 by !votekickAlex - local web tool
 
 Build (this folder must sit in the repository root, next to the core library folder):
   cd ManifestChecker
