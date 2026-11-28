@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifest checker by !votekickPanda</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg:#f5f6f8; --card:#ffffff; --text:#1c2430; --muted:#6b7686; --line:#e1e5eb;
+    --accent:#2f6df6; --accent-text:#ffffff; --ok:#1e9e5a; --warn:#b86e00; --err:#d23b3b;
+    --chip:#eef2f8; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#14171c; --card:#1c2028; --text:#e6e9ef; --muted:#8d97a8; --line:#2b313c;
+      --accent:#5b8cff; --accent-text:#0b1220; --ok:#43c283; --warn:#e0a03a; --err:#ef6a6a;
+      --chip:#262c37;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px 16px 90px; }
+  .topbar { position:sticky; top:0; z-index:50; background:var(--bg); border-bottom:1px solid var(--line); }
+  .topbar-inner { max-width:980px; margin:0 auto; padding:12px 16px; display:flex; align-items:center; gap:12px; }
+  h1 { font-size: 20px; margin: 0; flex:1; display:flex; align-items:center; gap:10px; }
+  .logo { width:28px; height:28px; flex:none; border-radius:6px; }
+  .ver { font-size:12px; font-weight:400; color:var(--muted); background:var(--chip); padding:1px 8px; border-radius:999px; }
+  #btnTop { position:fixed; right:20px; bottom:20px; z-index:60; width:46px; height:46px; padding:0; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--accent); color:var(--accent-text); border-color:var(--accent); box-shadow:0 2px 12px rgba(0,0,0,.3); }
+  h2 { font-size: 16px; margin: 28px 0 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  input[type=text] { flex:1; min-width:240px; padding:9px 10px; border:1px solid var(--line); border-radius:8px;
+    background:var(--bg); color:var(--text); font:inherit; }
+  button { padding:9px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--text);
+    font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); color:var(--accent-text); border-color:var(--accent); }
+  button.danger { color:var(--err); border-color:var(--err); }
+  button:disabled { opacity:.5; cursor:default; }
+  .status { margin-top:8px; font-size:13px; color:var(--muted); word-break:break-all; }
+  .status.ready { color:var(--ok); } .status.error { color:var(--err); } .status.loading { color:var(--warn); }
+  .summary { color:var(--muted); font-size:13px; margin:6px 0 12px; }
+  details.ymap { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:10px; overflow:hidden; }
+  details.ymap > summary { cursor:pointer; padding:12px 14px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; list-style:none; }
+  details.ymap > summary::-webkit-details-marker { display:none; }
+  details.ymap[open] > summary { border-bottom:1px solid var(--line); }
+  .chev { flex:none; width:0; height:0; border-left:6px solid var(--muted); border-top:5px solid transparent; border-bottom:5px solid transparent; transition:transform .15s; }
+  details[open] > summary .chev { transform:rotate(90deg); }
+  .title { display:flex; flex-direction:column; min-width:0; flex:1 1 240px; }
+  .title .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sub { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badges { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .count { font-size:12px; font-weight:400; color:var(--muted); margin-left:8px; }
+  .name { font-weight:600; font-family:var(--mono); }
+  .badge { font-size:12px; padding:1px 8px; border-radius:999px; background:var(--chip); color:var(--muted); }
+  .badge.custom { color:var(--accent); } .badge.mlo { color:var(--warn); }
+  select { padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--text); font:inherit; cursor:pointer; }
+  #sortDir { min-width:64px; }
+  .chk { margin:8px 0 4px; font-size:13px; }
+  .chk.err { color:var(--err); } .chk.warn { color:var(--warn); } .chk.ok { color:var(--ok); }
+  .chk .props { color:var(--text); }
+  .badge.maybe { background:rgba(224,160,58,.18); color:var(--warn); }
+  .badge.lib { color:var(--ok); }
+  .copies { margin:3px 0 0 0; font-size:12px; }
+  .copies summary { cursor:pointer; color:var(--warn); }
+  .copies div { color:var(--muted); word-break:break-all; padding-left:12px; }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:16px; width:min(760px, 92vw); overflow:visible; }
+  dialog::backdrop { background:rgba(0,0,0,.55); }
+  .dlg-head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .dlg-head strong { font-size:16px; flex:1; }
+  .hint { font-size:13px; color:var(--muted); margin:4px 0 8px; }
+  .lib-list { max-height:40vh; overflow:auto; }
+  .lib-row { display:flex; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
+  .lib-row .lib-path { flex:1; min-width:0; font-family:var(--mono); font-size:13px; word-break:break-all; }
+  .lib-row.missing .lib-path { color:var(--err); text-decoration:line-through; }
+  .menu-wrap { position:relative; }
+  .menu { position:absolute; top:100%; left:0; margin-top:4px; z-index:5; min-width:170px; display:flex; flex-direction:column;
+    background:var(--card); border:1px solid var(--line); border-radius:8px; padding:4px; box-shadow:0 4px 16px rgba(0,0,0,.3); }
+  .menu button { border:none; text-align:left; background:transparent; }
+  .menu button:hover { background:var(--chip); }
+  label.check { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--text); margin:12px 0 0; }
+  button.icon { padding:9px 11px; align-self:stretch; display:inline-flex; align-items:center; justify-content:center; }
+  .path { font-size:12px; color:var(--muted); margin:3px 0 0 0; word-break:break-all; }
+  .mini { padding:3px 10px; font-size:12px; border-radius:6px; }
+  #interiorsWrap { margin-top:10px; }
+  .badge.bad { background:rgba(210,59,59,.16); color:var(--err); font-weight:600; }
+  details.ymap.bad { border-color:var(--err); }
+  h1 a { color:var(--accent); text-decoration:none; }
+  h1 a:hover { text-decoration:underline; }
+  .body { padding:2px 14px 14px; }
+  .dep:first-child { border-top:none; }
+  .dep { border-top:1px solid var(--line); padding:10px 0 4px; }
+  .dep-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .props { font-family:var(--mono); font-size:13px; margin:6px 0 4px 8px; }
+  .props div { padding:1px 0; }
+  .warn { color:var(--warn); font-size:13px; margin-top:8px; word-break:break-word; }
+  .errors { color:var(--err); font-family:var(--mono); font-size:12px; white-space:pre-wrap; }
+  .spacer { flex:1; }
+  .hl { background: rgba(255, 200, 0, .35); border-radius:3px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <h1><img class="logo" src="/favicon.ico" alt="" onerror="this.style.display='none'"><span>Manifest checker by <a href="https://votekickpanda.com/" target="_blank" rel="noopener noreferrer">!votekickPanda</a></span><span class="ver">v1.1</span></h1>
+    <button id="btnLibs" title="Folders and .rpf archives used to read prop names">Libraries... (0)</button>
+    <button class="danger" id="btnClose" title="Stop the server and close this tab">Close</button>
+  </div>
+</header>
+
+<button id="btnTop" title="Back to top" aria-label="Back to top">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+</button>
+
+<main>
+
+  <div class="card">
+    <label for="gta">GTA V folder (type or paste a path like G:\Steam\... or G:/Steam/...)</label>
+    <div class="row">
+      <input type="text" id="gta" placeholder="G:\Steam\steamapps\common\Grand Theft Auto V">
+      <button id="btnBrowseGta">Open folder...</button>
+      <button class="icon" id="btnResetGta" title="Reset to the default path" aria-label="Reset to the default path"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+      <button class="primary" id="btnLoad">Load game</button>
+    </div>
+    <div class="status" id="status">Game is not loaded.</div>
+  </div>
+
+  <div class="card">
+    <label for="maps">Folder with ymap / ytyp files or DLC .rpf archives (subfolders are scanned too)</label>
+    <div class="row">
+      <input type="text" id="maps" placeholder="S:\FiveM\resources\myMap\stream">
+      <button id="btnBrowseMaps">Open folder...</button>
+      <button id="btnOpenRpf" title="Select an .rpf archive to scan">Open RPF...</button>
+      <button class="icon" id="btnResetMaps" title="Reset to the default path" aria-label="Reset to the default path"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+      <button class="primary" id="btnScan" disabled>Scan</button>
+    </div>
+    <div class="status" id="scanStatus"></div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="row" style="margin-top:20px">
+      <input type="text" id="filter" placeholder="Search by ytyp or prop name...">
+      <select id="sortBy" title="Sort cards by">
+        <option value="name">Sort: Name</option>
+        <option value="entities">Sort: Entities</option>
+        <option value="ytyp">Sort: ytyp</option>
+        <option value="props">Sort: Props</option>
+      </select>
+      <button id="sortDir" title="Sort direction" aria-label="Sort direction">A→Z</button>
+      <button id="btnCopyAll">Copy all</button>
+    </div>
+    <div class="summary" id="summary"></div>
+    <div id="ymaps"></div>
+    <div id="interiorsWrap"></div>
+    <div id="errorsWrap"></div>
+  </div>
+</main>
+
+<dialog id="libDialog">
+  <div class="dlg-head">
+    <strong>Libraries</strong>
+    <button class="mini" id="libClose">Close</button>
+  </div>
+  <div class="hint">Folders and .rpf archives that are only used to read prop names (file names of models) and, if enabled below, to find ytyp files that are missing elsewhere. Priority: scanned folder, game files, then this list from top to bottom. The scanned folder itself is never read twice.</div>
+  <div id="libList" class="lib-list"></div>
+  <div class="row" style="margin-top:10px">
+    <div class="menu-wrap">
+      <button class="primary" id="libAdd">Add ▾</button>
+      <div class="menu hidden" id="libMenu">
+        <button id="libAddFolder">Folder...</button>
+        <button id="libAddRpf">RPF file(s)...</button>
+      </div>
+    </div>
+    <button id="libClear" title="Remove all entries from the list">Clear</button>
+    <button id="libReset" title="Restore the default list">Reset</button>
+    <button id="libRefresh" title="Read the libraries again (after files were added or removed)">Refresh</button>
+  </div>
+  <label class="check"><input type="checkbox" id="libYtyps"> Also look for missing ytyp files in the libraries (marked "from library")</label>
+  <div class="status" id="libStatus"></div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const MAX_YTYP = 31;       // more ytyp than this -> highlighted red
+const MAX_ENTITIES = 500;  // more entities than this -> highlighted red
+const totalProps = deps => deps.reduce((a, d) => a + d.props.length, 0);
+let last = null;
+let depTexts = [];
+let sortBy = 'name';
+let sortDir = 1;   // 1 = ascending, -1 = descending
+
+// Indexes of `list` in the current sort order (indexes stay valid for the Copy buttons)
+function sortedIdx(list, keyOf) {
+  const keys = list.map(keyOf);
+  const byName = (a, b) => keys[a].name.localeCompare(keys[b].name, undefined, { sensitivity: 'base', numeric: true });
+  return list.map((_, i) => i).sort((a, b) => {
+    if (sortBy === 'name') return byName(a, b) * sortDir;
+    const d = keys[a][sortBy] - keys[b][sortBy];
+    return d !== 0 ? d * sortDir : byName(a, b);
+  });
+}
+
+function updateSortUi() {
+  const byName = sortBy === 'name';
+  $('sortDir').textContent = byName ? (sortDir === 1 ? 'A→Z' : 'Z→A') : (sortDir === 1 ? '1→9' : '9→1');
+}
+const defaults = { gta: '', maps: '' };
+let pollTimer = null;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, {
+    method,
+    headers: body ? {'Content-Type':'application/json; charset=utf-8'} : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+
+function applyState(s, fillInputs) {
+  if (s.defaultGtaFolder) defaults.gta = s.defaultGtaFolder;
+  if (s.defaultMapsFolder) defaults.maps = s.defaultMapsFolder;
+  if (fillInputs) {
+    if (s.gtaFolder) $('gta').value = s.gtaFolder;
+    if (s.mapsFolder) $('maps').value = s.mapsFolder;
+  }
+  const el = $('status');
+  el.className = 'status ' + s.state;
+  if (s.state === 'idle') el.textContent = 'Game is not loaded.';
+  else if (s.state === 'loading') el.textContent = 'Loading: ' + (s.message || '');
+  else if (s.state === 'error') el.textContent = 'Error: ' + (s.message || '');
+  else el.textContent = '✓ ' + (s.message || 'Game loaded');
+  $('btnLoad').disabled = s.state === 'loading';
+  $('btnScan').disabled = s.state !== 'ready';
+  if (s.state === 'loading') {
+    if (!pollTimer) pollTimer = setInterval(refresh, 700);
+  } else if (pollTimer) {
+    clearInterval(pollTimer); pollTimer = null;
+  }
+}
+
+async function refresh(first) {
+  try { applyState(await api('GET', '/api/state'), !!first); }
+  catch (e) { $('status').className = 'status error'; $('status').textContent = e.message; }
+}
+
+$('btnLoad').onclick = async () => {
+  try {
+    const s = await api('POST', '/api/load', { gtaFolder: $('gta').value });
+    if (s.gtaFolder) $('gta').value = s.gtaFolder;
+    applyState(s);
+  } catch (e) { $('status').className = 'status error'; $('status').textContent = e.message; }
+};
+
+$('btnScan').onclick = async () => {
+  const st = $('scanStatus');
+  st.className = 'status loading'; st.textContent = 'Scanning...';
+  $('btnScan').disabled = true;
+  try {
+    last = await api('POST', '/api/scan', { mapsFolder: $('maps').value });
+    if (last.folder) $('maps').value = last.folder;
+    st.className = 'status ready';
+    st.textContent = '✓ Done in ' + last.seconds + ' s' + (last.library ? ' · ' + last.library : '');
+    render();
+  } catch (e) {
+    st.className = 'status error'; st.textContent = e.message;
+  } finally {
+    $('btnScan').disabled = false;
+  }
+};
+
+async function browse(inputId, btnId, title) {
+  const btn = $(btnId), old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Waiting for window...';
+  try {
+    const r = await api('POST', '/api/browse', { initial: $(inputId).value, title });
+    if (r.path) $(inputId).value = r.path;
+  } catch (e) {
+    alert('Could not open the folder dialog: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+$('btnBrowseGta').onclick = () => browse('gta', 'btnBrowseGta', 'Select the Grand Theft Auto V folder');
+$('btnResetGta').onclick = () => { if (defaults.gta) $('gta').value = defaults.gta; };
+$('btnResetMaps').onclick = () => { if (defaults.maps) $('maps').value = defaults.maps; };
+$('btnBrowseMaps').onclick = () => browse('maps', 'btnBrowseMaps', 'Select the folder with ymap / ytyp files');
+$('btnOpenRpf').onclick = async () => {
+  const btn = $('btnOpenRpf'), old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Waiting for window...';
+  try {
+    const r = await api('POST', '/api/browsefile', { initial: $('maps').value, title: 'Select an .rpf archive to scan', multi: false });
+    if (r.paths && r.paths.length) $('maps').value = r.paths[0];
+  } catch (e) {
+    alert('Could not open the file dialog: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+};
+
+$('btnClose').onclick = async () => {
+  try { await api('POST', '/api/shutdown', {}); } catch (e) { /* server may already be gone */ }
+  document.title = 'Stopped';
+  window.open('', '_self');
+  window.close();
+  // if the browser refuses to close the tab, show a message instead
+  setTimeout(() => {
+    document.body.innerHTML = '<main><h1>Manifest checker has stopped</h1>' +
+      '<p>The server is shut down. You can close this tab.</p></main>';
+  }, 400);
+};
+
+$('btnTop').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+$('sortBy').onchange = () => {
+  sortBy = $('sortBy').value;
+  sortDir = sortBy === 'name' ? 1 : -1;   // numbers: biggest first by default
+  updateSortUi(); render();
+};
+$('sortDir').onclick = () => { sortDir = -sortDir; updateSortUi(); render(); };
+updateSortUi();
+
+$('filter').oninput = () => render();
+$('btnCopyAll').onclick = () => copy(allText(), $('btnCopyAll'));
+
+// ---------- manifest-style text ----------
+
+// One ytyp: tagged name, its props (one per line), then an empty line
+function depListText(d) {
+  return '<itypName>' + d.ytyp + '</itypName>\n' + d.props.join('\n') + '\n\n';
+}
+
+function ymapText(y) {
+  return '<imapName>' + y.name + '</imapName>\n\n' + y.deps.map(depListText).join('');
+}
+
+function interiorText(it) {
+  return '<itypName>' + it.ytyp + '</itypName>\n\n' + it.deps.map(depListText).join('');
+}
+
+function allText() {
+  if (!last) return '';
+  return last.ymaps.map(ymapText).concat(last.interiors.map(interiorText)).join('\n');
+}
+
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  if (btn) { const t = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => btn.textContent = t, 1200); }
+}
+
+// ---------- rendering ----------
+
+function hl(text, q) {
+  const t = esc(text);
+  if (!q) return t;
+  const i = text.toLowerCase().indexOf(q);
+  if (i < 0) return t;
+  return esc(text.slice(0, i)) + '<span class="hl">' + esc(text.slice(i, i + q.length)) + '</span>' + esc(text.slice(i + q.length));
+}
+
+function filterDeps(deps, q) {
+  if (!q) return deps;
+  const out = [];
+  for (const d of deps) {
+    if (d.ytyp.toLowerCase().includes(q)) { out.push(d); continue; }
+    const props = d.props.filter(p => p.toLowerCase().includes(q));
+    if (props.length) out.push({ ytyp: d.ytyp, custom: d.custom, source: d.source, copies: d.copies, path: d.path, props, full: d });
+  }
+  return out;
+}
+
+function depsHtml(deps, q) {
+  if (!deps.length) return '<div class="warn">No matching dependencies.</div>';
+  return deps.map(d => `
+    <div class="dep">
+      <div class="dep-head">
+        <span class="name">${hl(d.ytyp, q)}</span>
+        <span class="badge ${(d.source || (d.custom ? 'folder' : 'game')) === 'folder' ? 'custom' : ((d.source === 'library') ? 'lib' : '')}">from ${d.source || (d.custom ? 'folder' : 'game')}</span>
+        <span class="badge">${d.props.length} props</span>
+        <span class="spacer"></span>
+        <button class="mini" data-copy-dep="${depTexts.push(depListText(d.full || d)) - 1}">Copy</button>
+      </div>
+      ${d.path ? `<div class="path" title="${esc(d.path)}">${esc(d.path)}</div>` : ''}
+      ${d.copies && d.copies.length ? `<details class="copies"><summary>+${d.copies.length} cop${d.copies.length === 1 ? 'y' : 'ies'} elsewhere</summary>${d.copies.map(c => '<div>' + esc(c) + '</div>').join('')}</details>` : ''}
+      <div class="props">${d.props.map(p => '<div>' + hl(p, q) + '</div>').join('')}</div>
+    </div>`).join('');
+}
+
+function missingHtml(m) {
+  if (!m || !m.length) return '';
+  const isHash = x => /^0x[0-9a-f]{8}$/i.test(x);
+  const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  m = m.filter(x => !isHash(x)).sort(byText).concat(m.filter(isHash).sort(byText));   // names first, then hashes
+  return `<div class="warn">⚠ No ytyp found for ${m.length} archetype(s):
+    <div class="props">${m.map(x => '<div>' + esc(x) + '</div>').join('')}</div></div>`;
+}
+
+function cardHtml(c) {
+  // ytyp count: the real number from an existing _manifest.ymf when the scanned folder has an entry for this card,
+  // otherwise computed from the entities (only ytyp that were found; unresolved archetypes make it a lower bound)
+  const hasMan = c.manifestCount !== undefined && c.manifestCount >= 0;
+  const n = hasMan ? c.manifestCount : c.depCount;
+  const m = hasMan ? 0 : (c.missing || 0);
+  const badEnt = c.entities > MAX_ENTITIES;
+  const badYtyp = n + (m > 0 ? 1 : 0) > MAX_YTYP;                  // certainly over the limit
+  const maybeYtyp = !badYtyp && m > 0 && n + m > MAX_YTYP;         // may be over once the unresolved ones are found
+  let ytypTitle = '';
+  if (hasMan) {
+    ytypTitle = (badYtyp ? `More than ${MAX_YTYP} ytyp. ` : '') + `From the manifest: ${n} item(s) in itypDepArray. Found from the entities: ${c.depCount}` +
+      (c.missing ? ` (+ ${c.missing} unresolved archetype(s))` : '');
+  } else if (badYtyp) {
+    ytypTitle = `More than ${MAX_YTYP} ytyp` + (m ? ` (${n} found + at least 1 more for ${m} unresolved archetype(s))` : '');
+  } else if (maybeYtyp) {
+    ytypTitle = `${n} found; ${m} unresolved archetype(s) may need up to ${m} more ytyp, so the real count can exceed ${MAX_YTYP}`;
+  } else if (m) {
+    ytypTitle = `${n} found; ${m} unresolved archetype(s) may need more ytyp, so the real count can be higher`;
+  }
+  const notIn = (hasMan && c.notIn) ? c.notIn : [];
+  const unused = (hasMan && c.unused) ? c.unused : [];
+  let check = '';
+  if (hasMan) {
+    const unres = c.missing || 0;
+    const list = a => `<div class="props">${a.map(x => '<div>' + esc(x) + '</div>').join('')}</div>`;
+    if (notIn.length) check += `<div class="chk err">✗ Needed by the props but missing from the manifest (${notIn.length}):${list(notIn)}</div>`;
+    if (unused.length) check += `<div class="chk warn">⚠ In the manifest but not used by any found prop (${unused.length})${unres ? ` — some may be used by the ${unres} unresolved archetype(s)` : ''}:${list(unused)}</div>`;
+    if (!notIn.length && !unused.length) check = `<div class="chk ok">✓ The manifest matches the ytyp used by the props${unres ? ` (${unres} unresolved archetype(s) could not be checked)` : ''}</div>`;
+  }
+  return `
+  <details class="ymap ${badEnt || badYtyp || notIn.length ? 'bad' : ''}" ${c.open ? 'open' : ''}>
+    <summary>
+      <span class="chev"></span>
+      <span class="title">
+        <span class="name" title="${esc(c.name)}">${hl(c.name, c.q)}</span>
+        ${c.sub ? `<span class="sub">${esc(c.sub)}</span>` : ''}
+      </span>
+      <span class="badges">
+        ${c.mlo ? '<span class="badge mlo">INTERIOR_DATA</span>' : ''}
+        <span class="badge ${badEnt ? 'bad' : ''}" ${badEnt ? `title="More than ${MAX_ENTITIES} entities"` : ''}>${c.entities} entities</span>
+        <span class="badge ${badYtyp ? 'bad' : (m ? 'maybe' : '')}" ${ytypTitle ? `title="${esc(ytypTitle)}"` : ''}>${n}${m ? '+' : ''} ytyp${hasMan ? ' (manifest)' : ''}</span>
+        ${notIn.length ? `<span class="badge bad" title="Needed by the props but missing from the manifest">${notIn.length} not in manifest</span>` : ''}
+        ${unused.length ? `<span class="badge maybe" title="In the manifest but not used by any found prop">${unused.length} unused</span>` : ''}
+        <span class="badge">${c.props} props</span>
+      </span>
+      <button ${c.copyAttr}>Copy</button>
+    </summary>
+    <div class="body">${hasMan && c.manifestPath ? `<div class="path">Manifest: ${esc(c.manifestPath)}</div>` : ''}${check}${c.body}</div>
+  </details>`;
+}
+
+function render() {
+  if (!last) return;
+  depTexts = [];
+  const q = $('filter').value.trim().toLowerCase();
+  $('results').classList.remove('hidden');
+
+  const propCount = last.ymaps.reduce((a, y) => a + y.deps.reduce((b, d) => b + d.props.length, 0), 0);
+  $('summary').textContent =
+    `Folder: ${last.folder} · ytyp: ${last.ytypCount} · ymap: ${last.ymapCount} · interiors: ${last.interiorNames.length} · props (in ymap): ${propCount}`;
+
+  // ymap
+  let html = '';
+  sortedIdx(last.ymaps, y => ({ name: y.name, entities: y.entities, ytyp: (y.manifestCount >= 0 ? y.manifestCount : y.deps.length), props: totalProps(y.deps) })).forEach(idx => {
+    const y = last.ymaps[idx];
+    const deps = filterDeps(y.deps, q);
+    if (q && !deps.length) return;
+    html += cardHtml({
+      q, open: !!q,
+      name: y.name, sub: y.file, mlo: y.isMlo,
+      entities: y.entities, depCount: y.deps.length, manifestCount: y.manifestCount, manifestPath: y.manifestPath, notIn: y.notInManifest, unused: y.unusedInManifest, missing: (y.missing || []).length, props: totalProps(y.deps),
+      body: depsHtml(deps, q) + missingHtml(y.missing),
+      copyAttr: `data-copy-ymap="${idx}"`
+    });
+  });
+  $('ymaps').innerHTML = html;
+
+  // interiors
+  let ihtml = '';
+  sortedIdx(last.interiors, it => ({ name: it.ytyp, entities: it.entities, ytyp: (it.manifestCount >= 0 ? it.manifestCount : it.deps.length), props: totalProps(it.deps) })).forEach(idx => {
+    const it = last.interiors[idx];
+    const deps = filterDeps(it.deps, q);
+    if (q && !deps.length) return;
+    ihtml += cardHtml({
+      q, open: !!q,
+      name: it.ytyp, sub: '', mlo: true,
+      entities: it.entities, depCount: it.deps.length, manifestCount: it.manifestCount, manifestPath: it.manifestPath, notIn: it.notInManifest, unused: it.unusedInManifest, missing: (it.missing || []).length, props: totalProps(it.deps),
+      body: depsHtml(deps, q) + missingHtml(it.missing),
+      copyAttr: `data-copy-int="${idx}"`
+    });
+  });
+  $('interiorsWrap').innerHTML = ihtml;
+
+  // errors
+  $('errorsWrap').innerHTML = last.errors.length
+    ? `<h2>Could not read (${last.errors.length})</h2><div class="card errors">${esc(last.errors.join('\n'))}</div>`
+    : '';
+
+  document.querySelectorAll('[data-copy-dep]').forEach(b => b.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    copy(depTexts[+b.dataset.copyDep], b);
+  });
+  document.querySelectorAll('[data-copy-ymap]').forEach(b => b.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    copy(ymapText(last.ymaps[+b.dataset.copyYmap]), b);
+  });
+  document.querySelectorAll('[data-copy-int]').forEach(b => b.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    copy(interiorText(last.interiors[+b.dataset.copyInt]), b);
+  });
+}
+
+// ---------- libraries ----------
+let libs = { libraries: [], libraryYtyps: false, building: false, built: false, names: 0, ytyps: 0, seconds: 0, errors: [], defaultPath: '' };
+let libTimer = null;
+
+function renderLibs() {
+  const enabled = libs.libraries.filter(l => l.enabled).length;
+  $('btnLibs').textContent = 'Libraries... (' + enabled + ')';
+  $('libYtyps').checked = !!libs.libraryYtyps;
+  $('libList').innerHTML = libs.libraries.length
+    ? libs.libraries.map((l, i) => `
+      <div class="lib-row ${l.kind === 'missing' ? 'missing' : ''}">
+        <input type="checkbox" data-lib-en="${i}" ${l.enabled ? 'checked' : ''} title="Use this entry">
+        <span class="badge">${l.kind === 'file' ? 'rpf' : l.kind}</span>
+        <span class="lib-path" title="${esc(l.path)}">${esc(l.path)}</span>
+        <button class="mini" data-lib-up="${i}" title="Move up (higher priority)">↑</button>
+        <button class="mini" data-lib-down="${i}" title="Move down">↓</button>
+        <button class="mini" data-lib-del="${i}" title="Remove from the list">✕</button>
+      </div>`).join('')
+    : '<div class="hint">The list is empty: names are taken only from the game files and the scanned folder.</div>';
+
+  const st = $('libStatus');
+  if (libs.building) st.textContent = 'Indexing...';
+  else if (libs.built) {
+    st.textContent = `Indexed: ${libs.names} file names, ${libs.ytyps} ytyp, ${libs.seconds} s` +
+      (libs.errors.length ? ` · ${libs.errors.length} problem(s): ${libs.errors.slice(0, 3).join('; ')}` : '');
+  } else st.textContent = enabled ? 'Not indexed yet (done on the first scan or after Refresh).' : '';
+}
+
+function applyLibs(s) {
+  libs = s;
+  renderLibs();
+  if (s.building && !libTimer) libTimer = setInterval(loadLibs, 1000);
+  if (!s.building && libTimer) { clearInterval(libTimer); libTimer = null; }
+}
+
+async function loadLibs() {
+  try { applyLibs(await api('GET', '/api/libraries')); } catch (e) { /* ignore */ }
+}
+
+async function saveLibs() {
+  renderLibs();
+  try {
+    applyLibs(await api('POST', '/api/libraries', {
+      libraries: libs.libraries.map(l => ({ path: l.path, enabled: l.enabled })),
+      libraryYtyps: libs.libraryYtyps
+    }));
+  } catch (e) { $('libStatus').textContent = e.message; }
+}
+
+function addLibPaths(paths) {
+  const have = new Set(libs.libraries.map(l => l.path.toLowerCase()));
+  for (const p of paths) {
+    if (p && !have.has(p.toLowerCase())) { libs.libraries.push({ path: p, enabled: true, kind: 'folder' }); have.add(p.toLowerCase()); }
+  }
+  saveLibs();
+}
+
+function libStart() {
+  const last = libs.libraries.length ? libs.libraries[libs.libraries.length - 1].path : '';
+  return last || libs.defaultPath || '';
+}
+
+$('btnLibs').onclick = () => { renderLibs(); $('libDialog').showModal(); };
+$('libClose').onclick = () => $('libDialog').close();
+$('libAdd').onclick = e => { e.stopPropagation(); $('libMenu').classList.toggle('hidden'); };
+document.addEventListener('click', () => $('libMenu').classList.add('hidden'));
+
+$('libAddFolder').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/browse', { initial: libStart(), title: 'Select a library folder' });
+    if (r.path) addLibPaths([r.path]);
+  } catch (e) { alert('Could not open the folder dialog: ' + e.message); }
+};
+$('libAddRpf').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/browsefile', { initial: libStart(), title: 'Select .rpf archive(s)' });
+    if (r.paths && r.paths.length) addLibPaths(r.paths);
+  } catch (e) { alert('Could not open the file dialog: ' + e.message); }
+};
+
+$('libClear').onclick = () => { libs.libraries = []; saveLibs(); };
+$('libReset').onclick = () => {
+  libs.libraries = libs.defaultPath ? [{ path: libs.defaultPath, enabled: true, kind: 'folder' }] : [];
+  saveLibs();
+};
+$('libRefresh').onclick = async () => {
+  try { applyLibs(await api('POST', '/api/libraries/refresh', {})); } catch (e) { $('libStatus').textContent = e.message; }
+};
+$('libYtyps').onchange = () => { libs.libraryYtyps = $('libYtyps').checked; saveLibs(); };
+
+$('libList').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const L = libs.libraries;
+  if (b.dataset.libDel !== undefined) L.splice(+b.dataset.libDel, 1);
+  else if (b.dataset.libUp !== undefined) { const i = +b.dataset.libUp; if (i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]]; }
+  else if (b.dataset.libDown !== undefined) { const i = +b.dataset.libDown; if (i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]]; }
+  else return;
+  saveLibs();
+});
+$('libList').addEventListener('change', e => {
+  const c = e.target;
+  if (c.dataset.libEn === undefined) return;
+  libs.libraries[+c.dataset.libEn].enabled = c.checked;
+  saveLibs();
+});
+
+refresh(true);
+loadLibs();
+</script>
+</body>
+</html>

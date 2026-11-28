@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AssemblyName>ManifestChecker</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <RootNamespace>ManifestChecker</RootNamespace>
+    <Product>Manifest checker</Product>
+    <AssemblyTitle>Manifest checker</AssemblyTitle>
+    <Description>Manifest checker by !votekickPanda</Description>
+    <Company>!votekickPanda</Company>
+    <Version>1.1.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CodeWalker.Core\CodeWalker.Core.csproj" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="wwwroot\**\*.*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="app.ico" CopyToOutputDirectory="PreserveNewest" Condition="Exists('app.ico')" />
+  </ItemGroup>
+
+  <!-- The core library reads strings.txt from the folder of its dll: make sure the file is next to it -->
+  <Target Name="CopyCoreStrings" AfterTargets="Build">
+    <Copy SourceFiles="..\CodeWalker.Core\strings.txt"
+          DestinationFolder="$(OutDir)"
+          Condition="Exists('..\CodeWalker.Core\strings.txt') And !Exists('$(OutDir)strings.txt')" />
+  </Target>
+
+</Project>
