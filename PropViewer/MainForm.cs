@@ -386,7 +386,7 @@ namespace PropViewer
             };
             byLink = new LinkLabel
             {
-                Text = "by !votekickPanda",
+                Text = "by !votekickAlex",
                 AutoSize = true,
                 LinkColor = ColAccent,
                 ActiveLinkColor = Color.FromArgb(120, 170, 230),
@@ -470,7 +470,7 @@ namespace PropViewer
         {
             tips.SetToolTip(logoBox, "Prop Viewer");
             tips.SetToolTip(titleLabel, "Prop Viewer: browse the props of the game and of custom content");
-            tips.SetToolTip(byLink, "Opens the website of !votekickPanda");
+            tips.SetToolTip(byLink, "Opens the website of !votekickAlex");
             tips.SetToolTip(gtaBox, "Folder with GTA5.exe. Pick another one and press the button on the right.");
             tips.SetToolTip(browseBtn, "Choose the GTA V folder");
             tips.SetToolTip(loadBtn, "Loads the game from the folder in the box");

@@ -11,15 +11,81 @@
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 # Prop Viewer:
-Prop Viewer is a standalone tool for browsing GTA:V props: categories (`.ytyp`) on the left, their archetypes in the middle, and a 3D preview on the right. It can render the selected prop to a PNG and export it as `.ydr.xml` / `.yft.xml`.
+Prop Viewer 1.9.9 by !votekickAlex - desktop tool. One window: categories (ytyp) on the left, the archetypes of the selected category in the middle, a 3D preview of the selected prop on the right.
 
-A ready-to-run build is available on the [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v1.9.9). Unzip it and run `PropViewer.exe`. The requirements are the same as for CodeWalker (GTA:V, .NET Framework 4.8, DirectX 11). The game folder is pre-filled on first launch and can be changed in the window. See `PropViewer/README.txt` in the source tree for the full usage guide.
+A ready-to-run build is available on the [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v1.9.9). Unzip it and run `PropViewer.exe`. The requirements are the same as for CodeWalker (GTA:V, .NET Framework 4.8, DirectX 11).
 
-To build from source:
+## Build
+The `PropViewer` folder must sit in the repository root, next to the core library folder and the main application folder:
 ```
 dotnet build -c Release PropViewer/PropViewer.csproj
 ```
-The executable is written to `PropViewer/bin/Release/net48`.
+or open `PropViewer.csproj` in Visual Studio and press Ctrl+Shift+B. The first build also compiles the main application project (the renderer lives there), so it takes longer. The compiled shaders are copied from the repository's `Shaders` folder next to the exe automatically. (`app.ico` must be in the `PropViewer` folder: it is the icon of the exe and is also shown in the header, it is built into the exe; `logo.png` is the original picture and is copied next to the exe.)
+
+## Run
+```
+PropViewer/bin/Release/net48/PropViewer.exe
+```
+Starting a new copy closes the previous one automatically.
+
+## Usage
+1. The GTA V folder is pre-filled (`G:/Steam/steamapps/common/Grand Theft Auto V`) and the game loads automatically (1-2 minutes). If the folder is wrong, fix it (Browse... or type a path) and press "Load game".
+2. Click a category (ytyp): its archetypes appear in the middle list.
+3. Click an archetype: the prop is shown in the preview, the details are shown under it.
+   Favorites: the star button next to each list caption (or Ctrl+D) marks the selected item; favorites are shown first with a star (custom categories stay above the favorites). The star button under the caption filters the list to favorites only (in the archetype list: the favorite archetypes of all categories).
+4. Both lists have a search box (name contains). The "All" button next to the archetype search switches it to all categories at once; every row then shows its category and the category is highlighted on selection.
+5. Another game folder: type or pick it and press "Apply folder" (the tool restarts and loads it).
+6. Custom props: "Custom content..." takes folders (with subfolders), dlc .rpf archives and loose .ytyp / .ydr / .yft / .ytd files. They show up with the [custom] mark. A source can be switched off with its tick (without removing it); the tick is the only place that switches it, a click on the name just selects the row. The source added last is at the top. Custom ytyp are not hidden by the ytyp filters; models that no custom ytyp refers to are grouped by source. The list is remembered.
+
+## View bar above the preview
+A button that has a value other than the default one (Vertex colour, LOD) is highlighted like a switched on toggle.
+- Wireframe (W) - triangle edges over the model (color 1D4C48)
+- Collision (C) - collision of the prop when it is inside its model
+- Skeleton (S) - bones of the model when it has a skeleton
+- Bounds (B) - bounding box as black lines
+- Vertex colour (V) - shows vertex colour 1 / 2 / 3 instead of the textures (press again to go on, then off)
+- LOD (L) - level of detail that is shown
+- Background - background color of the preview. The picker has a hex field (paste `#RRGGBB`), RGB / HSB numbers and 10 presets (the default background is 7DB2B2); the preview follows while you choose.
+- HDR (H) - ON (default): the brightness adjusts itself to the scene, so the background color in the preview can differ from the chosen one. OFF: the background has exactly the chosen color.
+- Views from one side (numpad only, like in Blender): Num 1 front, Ctrl+Num 1 back, Num 3 right, Ctrl+Num 3 left, Num 7 top, Ctrl+Num 7 bottom. These views are orthographic; turning the view with the mouse or Num 4 6 8 2 (5 degrees per press) switches back to perspective.
+
+## Render (P, button "Render" on the view bar)
+Renders the selected prop into a png: P renders with the saved settings, Shift+P (or the "Render settings..." button) opens them: aspect ratio (1:1, 4:3, 3:2, 16:9, 21:9, 3:4, 2:3, 9:16 or custom), resolution (longer side: 16, 32, 64 ... 4096, powers of two like game textures; 512 by default), transparent background or the exact color of the Background button, HDR on / off, trimming of the empty edges, folder (default `H:\pictures\`). The prop is framed by its bounding box (and its geometry) so that its widest side touches the edge of the picture with 2 % free space (at least 3 pixels), from the current view direction. Files: `prop_render_front.png` (`_back`, `_left`, `_right`, `_top`, `_bottom` for the numpad views) or `prop_render_1.png`, `_2`, ... for a free view; existing files are never overwritten.
+How it works: the prop is rendered on black and on white (without HDR), that gives the exact transparency of every pixel, also at the edges and for glass. With HDR the colors come from an HDR frame, so the background is exact in both cases.
+Everything of this feature is in `RenderJob.cs`, `RenderComposer.cs`, `FrameReader.cs`, `SurfaceSizer.cs`, `RenderSettingsForm.cs` and the parts of `PreviewForm.cs` / `MainForm.cs` marked "[RENDER]" (to remove it: delete those files and parts).
+
+Renders can be bigger than the screen: the 3D surface is resized on its own (`SurfaceSizer.cs`), the window keeps its size. In HDR mode the chosen background color is applied to the HDR buffer too (its brightness is still adjusted by the HDR exposure; the renders have the exact color). The buttons of the main window do not take the keyboard focus, so the arrow keys keep working in the lists. After Alt+Tab, or a click in the preview, the focus goes back to the list of props; Up / Down switch the props even when the focus is somewhere else (and always in full screen).
+
+## Hotkeys (F1 shows them in the program)
+F full screen preview on / off, Ctrl+F focus on the prop (centers it and fits it into the view, the rotation stays), R reset the view (also the rotation), Esc leave full screen, L next LOD, W wireframe on / off, Ctrl+C copy the name of the prop, Ctrl+E export the prop. Ctrl+D adds / removes the selected category or archetype from the favorites (the list with the focus decides). They are ignored while you type in a search box.
+
+## Preview controls
+- left mouse drag - rotate the model
+- mouse wheel - zoom (works over the preview whatever control has the focus)
+- shift + left drag - move the view up / down / left / right (look at a part of the model closer)
+- right mouse drag - move the light
+- double click - reset the view ("Reset view" button does the same)
+Every selected prop is framed automatically: the whole bounding box fits the view, a three-quarter angle is used, thin props (doors, signs) are shown face-on and flat ones (mats) from above.
+
+Under the preview (the number of triangles is a traffic light: 2000 - 3999 green, 4000 - 9999 yellow, 10000 and more red): details of the prop (size is shown per axis: X / Y / Z, Z is up), an axes gizmo that shows how the model is turned in the view, and the buttons:
+- Copy name - copies the archetype name
+- Copy ytyp - copies the name of the ytyp (category) of the selected prop
+- Copy ytd - copies the name of the texture dictionary of the selected prop
+- Export prop... - exports the selected prop as .ydr.xml / .yft.xml. The window asks for the folder and has options: export with textures (every texture of the prop as .dds next to the xml), own folder per prop, open the folder when done. The choices are remembered.
+- LOD: ... - switches the level of detail that is shown (High / Med / Low / VLow); the button shows the current one
+
+## Name filters (toggle buttons above the lists, same rules as in Props extractor)
+- ytyp names: `*_strm` (streamed map sections), `*_metadata*` (map metadata) - on by default
+- archives: `*_metadata.rpf` (every ytyp located in such an archive) - on by default
+- prop names: `*_lod` / `*_slod*` (LOD models) - on by default, `0x*` (unresolved names) - off by default
+A filter that is ON hides what it matches; switch it OFF to get those ytyp / props back. The number in brackets after a category name is the number of props left after the filters.
+
+## Rules
+- listed: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives
+- skipped: ydd (drawable dictionaries), interior definitions, assetless / uninitialized archetypes
+
+The window starts maximized and cannot be made smaller than its view bar needs. The version is shown in the title and in the header. The result of every custom content scan is shown in the status line.
+Settings (paths, key, filters) are stored in `settings.json` next to the exe. If something crashes, the details are written to `error.log` next to the exe.
 
 # App Usage:
 On first startup, the app will prompt to browse for the GTA:V game folder. If you have the Steam version installed
