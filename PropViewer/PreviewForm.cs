@@ -213,6 +213,9 @@ namespace PropViewer
             if (!renderer.Init()) return false;
 
             renderer.controllightdir = true;      // simple fixed light, no sky, no weather
+            // The renderer's default sun is in front of the default view and casts a shadow
+            // across the front of the prop. Rotate it 90 degrees so it comes from behind-right.
+            renderer.lightdirx = 2.25f - (float)(Math.PI * 0.5f);
             renderer.renderskydome = false;
             renderer.renderclouds = false;
             renderer.rendermoon = false;
