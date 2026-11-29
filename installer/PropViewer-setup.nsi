@@ -2,7 +2,7 @@
 ; Built with NSIS 3.x. Run build-installer.ps1 from this folder to produce the setup.
 
 !define PRODUCT_NAME "PropViewer"          ; path + registry key: no "!"
-!define DISPLAY_NAME "!votekickPropViewer"  ; UI, shortcuts, Programs & Features: with "!"
+!define DISPLAY_NAME "Prop Viewer 2.0.0"  ; UI and Programs & Features
 !define PUBLISHER "!votekickAlex"
 !ifndef VERSION
 !define VERSION "2.0.0"
@@ -19,6 +19,18 @@ SetCompressor /SOLID LZMA
 ShowInstDetails show
 ShowUninstDetails show
 BrandingText "${PUBLISHER}"
+
+; Version Info shown in Windows file properties
+VIProductVersion "${VERSION}.0"
+VIFileVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "Prop Viewer"
+VIAddVersionKey "FileDescription" "Prop Viewer installer"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}.0"
+VIAddVersionKey "InternalName" "PropViewerSetup"
+VIAddVersionKey "OriginalFilename" "PropViewer_${VERSION}_x64-setup.exe"
 
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
