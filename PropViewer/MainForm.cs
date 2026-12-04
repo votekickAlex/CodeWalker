@@ -338,7 +338,7 @@ namespace PropViewer
             filterPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 38,
+                Height = 46,
                 BackColor = ColPanel,
                 Padding = new Padding(8, 5, 8, 0),
                 WrapContents = false,
@@ -346,26 +346,33 @@ namespace PropViewer
             };
             filterPanel.Controls.Add(new Label
             {
-                Text = "Hide:",
+                Text = "Filters:",
                 AutoSize = true,
                 ForeColor = ColMuted,
                 Margin = new Padding(0, 6, 6, 0)
             });
+            int filterWidth = Filters.All.Where(f => !f.noButton).Max(f => TextRenderer.MeasureText(f.label, Font).Width) + 40;
             foreach (var f in Filters.All)
             {
+                if (f.noButton) continue;              // merged into another button
                 var def = f;
                 var cb = new NoFocusCheckBox
                 {
                     Appearance = Appearance.Button,
                     Text = f.label,
-                    AutoSize = true,
+                    AutoSize = false,
                     FlatStyle = FlatStyle.Flat,
                     ForeColor = ColText,
                     BackColor = ColField,
-                    Margin = new Padding(0, 0, 6, 0),
-                    Padding = new Padding(4, 1, 4, 1),
+                    Margin = new Padding(0, 0, 4, 0),
+                    Padding = new Padding(2, 1, 2, 1),
+                    TextAlign = ContentAlignment.MiddleCenter,
                     Cursor = Cursors.Hand
                 };
+                cb.FlatAppearance.BorderSize = 1;
+                cb.FlatAppearance.MouseOverBackColor = Color.FromArgb(62, 62, 70);
+                // Uniform width for all filter buttons, based on the longest label.
+                cb.Size = new Size(filterWidth, 32);
                 cb.FlatAppearance.BorderColor = ColLine;
                 cb.FlatAppearance.CheckedBackColor = Color.FromArgb(45, 85, 135);
                 bool on;
@@ -376,8 +383,17 @@ namespace PropViewer
                     Program.SaveSettings();
                     if (allCategories.Count > 0) RefreshCategories();
                 };
-                tips.SetToolTip(cb, (def.kind == "prop" ? "Prop (archetype) names: " : def.target == "archive" ? "Archive names: " : "ytyp names: ") +
-                                    def.pattern + "\nON = hidden, OFF = shown");
+                if (def.kind == "special")
+                    tips.SetToolTip(cb, def.id == "show_mlo" ? "Show MLO interior definitions" :
+                                        def.id == "show_ydd" ? "Show drawable dictionaries (ydd)" :
+                                                               "Show archetypes without a model");
+                else if (def.kind == "normal")
+                    tips.SetToolTip(cb, "Show normal ytyp props (turn off to inspect LOD / YDD / MLO separately)");
+                else if (def.id == "show_map")
+                    tips.SetToolTip(cb, "ytyp names: *_strm and *_metadata*; archives: *_metadata.rpf; LOD models: *_lod / *_lod_* / *_slod*\nON = shown, OFF = hidden");
+                else
+                    tips.SetToolTip(cb, (def.kind == "prop" ? "Prop (archetype) names: " : def.target == "archive" ? "Archive names: " : "ytyp names: ") +
+                                        def.pattern + "\nON = shown, OFF = hidden");
                 filterBoxes[f.id] = cb;
                 filterPanel.Controls.Add(cb);
             }
@@ -643,7 +659,14 @@ namespace PropViewer
             int last = lb.Tag is int ? (int)lb.Tag : -2;
             if (i == last) return;
             lb.Tag = i;
-            if (i >= 0 && i < lb.Items.Count) tips.SetToolTip(lb, lb.Items[i].ToString());
+            if (i >= 0 && i < lb.Items.Count)
+            {
+                var p = lb.Items[i] as PropItem;
+                var text = lb.Items[i].ToString();
+                if (p != null && p.HiddenKind != HiddenKind.None && !string.IsNullOrEmpty(p.HiddenReason))
+                    text += "\nHidden: " + p.HiddenReason;
+                tips.SetToolTip(lb, text);
+            }
             else tips.SetToolTip(lb, ReferenceEquals(lb, catList) ? CatListTip : PropListTip);
         }
 
@@ -1329,11 +1352,38 @@ namespace PropViewer
                 return;
             }
 
-            SetButtonsEnabled(true);
-            if (preview != null) preview.ShowProp(p);
+            bool hidden = p.HiddenKind != HiddenKind.None;
+            SetButtonsEnabled(true);                     // Copy name / ytyp / ytd work for any archetype
+            if (hidden)
+            {
+                extractBtn.Enabled = false;              // no model file to export
+                if (lodBtn != null) lodBtn.Enabled = false;
+                placeholder.Text = "No model to preview: " + (p.HiddenReason ?? "hidden archetype");
+                placeholder.Visible = true;
+                if (preview != null) preview.Visible = false;
+                if (viewBar != null) viewBar.Enabled = false;
+            }
+            else
+            {
+                placeholder.Visible = false;
+                if (preview != null) { preview.Visible = true; preview.ShowProp(p); }
+                if (viewBar != null && preview != null) viewBar.Enabled = true;
+            }
             statsShown = null;
             lodShown = -1;
-            stats.SetValues(BuildStats(p));
+            var values = BuildStats(p);
+            if (hidden)
+            {
+                values[1] = p.HiddenReason ?? "hidden";
+                values[4] = "-";
+                values[5] = "-";
+                values[6] = "-";
+                values[7] = "-";
+                values[8] = "-";
+                values[9] = "-";
+                values[10] = "-";
+            }
+            stats.SetValues(values);
 
             // a result of the all-categories search: highlight its category on the left
             var sel = catList.SelectedItem as Category;

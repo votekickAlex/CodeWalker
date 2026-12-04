@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 2.0.0 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.1 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,9 +13,9 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-The [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v2.0.0) has two artifacts:
-- `PropViewer_2.0.0_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
-- `PropViewer_2.0.0_x64-portable.zip` — portable build without an installer.
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v2.0.1) has two artifacts:
+- `PropViewer_2.0.1_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
+- `PropViewer_2.0.1_x64-portable.zip` — portable build without an installer.
 
 Starting a new copy of the installed app closes the previous one automatically.
 
@@ -105,12 +105,17 @@ The number of triangles is a traffic light: 2000 - 3999 green, 4000 - 9999 yello
 - Export prop... - exports the selected prop as .ydr.xml / .yft.xml. The window asks for the folder and has options: export with textures (every texture of the prop as .dds next to the xml), own folder per prop, open the folder when done. The choices are remembered.
 - LOD: ... - switches the level of detail that is shown (High / Med / Low / VLow); the button shows the current one
 
-## Name filters
-Toggle buttons above the lists:
-- ytyp names: `*_strm` (streamed map sections), `*_metadata*` (map metadata) - on by default
-- archives: `*_metadata.rpf` (every ytyp located in such an archive) - on by default
-- prop names: `*_lod` / `*_slod*` (LOD models) - on by default, `0x*` (unresolved names) - off by default
-A filter that is ON hides what it matches; switch it OFF to get those ytyp / props back. The number in brackets after a category name is the number of props left after the filters.
+## Filters
+Toggle buttons above the lists. A lit button shows its group; an unlit button hides it. By default only `YTYP` is lit.
+
+- `YTYP` - normal props of ordinary ytyp (drawable / fragment with a model file). Turn it off to inspect other groups separately.
+- `Map` - categories named `*_strm` or `*_metadata*`, categories inside `*_metadata.rpf` archives, and prop names matching `*_lod` / `*_lod_*` / `*_slod*` (LOD models).
+- `MLO` - interior definitions (normally dropped).
+- `YDD` - drawable dictionaries (normally dropped).
+- `Models` - uninitialized / assetless archetypes and drawable or fragment archetypes whose model file is missing (normally dropped).
+- `Unresolved` - prop names matching `0x*`.
+
+Entries from the last four groups are marked `[hidden]`; hovering over one explains the reason, and selecting one shows a placeholder instead of the 3D preview (there is no model to render, so Export and Render are disabled). Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
 
 ## Rules
 - listed: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives

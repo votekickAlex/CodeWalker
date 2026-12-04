@@ -40,6 +40,14 @@ namespace PropViewer
         }
     }
 
+    internal enum HiddenKind
+    {
+        None,
+        Mlo,        // interior definition
+        Ydd,        // drawable dictionary
+        NoModel     // uninitialized / assetless / missing model file
+    }
+
     internal class PropItem
     {
         public static bool ShowYtyp;     // list display mode: also show the category (used by the search in all categories)
@@ -54,10 +62,13 @@ namespace PropViewer
         public CustomFile Custom;    // model file when it is custom content (null = game archives)
         public CustomFile Txd;       // custom texture dictionary for the model (null = none)
         public string Source;        // "game" or the custom source
+        public HiddenKind HiddenKind;
+        public string HiddenReason;  // why this archetype is normally hidden
 
         public override string ToString()
         {
             var t = Fragment ? Name + "   [yft]" : Name;
+            if (HiddenKind != HiddenKind.None) t += "   [hidden]";
             if (ShowYtyp) t += "      in " + Ytyp;
             return Favorites.IsProp(this) ? "\u2605 " + t : t;
         }
@@ -79,7 +90,7 @@ namespace PropViewer
 
     internal static class Library
     {
-        enum Kind { Ydr, Yft, Other }
+        enum Kind { Ydr, Yft, Ydd, Other }
 
         static string YtypName(YtypFile ytyp)
         {
@@ -102,8 +113,26 @@ namespace PropViewer
             {
                 case rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLE: return Kind.Ydr;
                 case rage__fwArchetypeDef__eAssetType.ASSET_TYPE_FRAGMENT: return Kind.Yft;
+                case rage__fwArchetypeDef__eAssetType.ASSET_TYPE_DRAWABLEDICTIONARY: return Kind.Ydd;
                 default: return Kind.Other;
             }
+        }
+
+        static HiddenKind HiddenKindOf(Archetype a, Kind kind)
+        {
+            if (a is MloArchetype) return HiddenKind.Mlo;
+            if (kind == Kind.Ydd) return HiddenKind.Ydd;
+            if (kind == Kind.Other) return HiddenKind.NoModel;   // uninitialized / assetless
+            return HiddenKind.None;
+        }
+
+        static string HiddenReason(Archetype a, Kind kind, bool missingFile)
+        {
+            if (a is MloArchetype) return "MLO interior definition";
+            if (kind == Kind.Ydd) return "drawable dictionary (ydd)";
+            if (kind == Kind.Other) return "asset type: " + a._BaseArchetypeDef.assetType;
+            if (missingFile) return "model file not found in archives";
+            return null;
         }
 
         // The model file is named after the asset name (or after the archetype name when there is no asset name)
@@ -166,10 +195,13 @@ namespace PropViewer
                 {
                     if (a == null) continue;
                     var kind = KindOf(a);
-                    if (kind == Kind.Other) continue;
+                    uint key = 0;
+                    bool found = false;
+                    if (kind == Kind.Ydr || kind == Kind.Yft)
+                        found = FindKey(kind == Kind.Ydr ? cache.YdrDict : cache.YftDict, a, out key);
 
-                    uint key;
-                    if (!FindKey(kind == Kind.Ydr ? cache.YdrDict : cache.YftDict, a, out key)) continue;
+                    var hidden = HiddenKindOf(a, kind);
+                    if (hidden == HiddenKind.None && !found) hidden = HiddenKind.NoModel;
 
                     var name = ArchetypeName(a);
                     cat.Props.Add(new PropItem
@@ -177,11 +209,13 @@ namespace PropViewer
                         Name = name,
                         Ytyp = cat.Name,
                         Fragment = (kind == Kind.Yft),
-                        FileHash = key,
-                        FileSize = GameFileSize(cache, key, kind == Kind.Yft),
+                        FileHash = found ? key : 0,
+                        FileSize = found ? GameFileSize(cache, key, kind == Kind.Yft) : 0,
                         Mask = Filters.PropMask(name.ToLowerInvariant()),
                         Arch = a,
-                        Source = "game"
+                        Source = "game",
+                        HiddenKind = hidden,
+                        HiddenReason = hidden == HiddenKind.None ? null : HiddenReason(a, kind, !found)
                     });
                 }
 
@@ -358,13 +392,18 @@ namespace PropViewer
                 {
                     if (a == null) continue;
                     var kind = KindOf(a);
-                    if (kind == Kind.Other) continue;
-
-                    var cdict = kind == Kind.Ydr ? ydr : yft;
-                    uint key;
+                    uint key = 0;
                     CustomFile model = null;
-                    if (FindKey(cdict, a, out key)) model = cdict[key];
-                    else if (!FindKey(kind == Kind.Ydr ? cache.YdrDict : cache.YftDict, a, out key)) continue;   // no model anywhere
+                    bool found = false;
+                    if (kind == Kind.Ydr || kind == Kind.Yft)
+                    {
+                        var cdict = kind == Kind.Ydr ? ydr : yft;
+                        if (FindKey(cdict, a, out key)) { model = cdict[key]; found = true; }
+                        else if (FindKey(kind == Kind.Ydr ? cache.YdrDict : cache.YftDict, a, out key)) found = true;
+                    }
+
+                    var hidden = HiddenKindOf(a, kind);
+                    if (hidden == HiddenKind.None && !found) hidden = HiddenKind.NoModel;
 
                     var name = ArchetypeName(a);
                     CustomFile txd = null;
@@ -377,13 +416,15 @@ namespace PropViewer
                         Name = name,
                         Ytyp = cat.Name,
                         Fragment = (kind == Kind.Yft),
-                        FileHash = key,
-                        FileSize = model != null ? model.Size : GameFileSize(cache, key, kind == Kind.Yft),
+                        FileHash = found ? key : 0,
+                        FileSize = model != null ? model.Size : (found ? GameFileSize(cache, key, kind == Kind.Yft) : 0),
                         Mask = Filters.PropMask(name.ToLowerInvariant()),
                         Arch = a,
                         Custom = model,
                         Txd = txd,
-                        Source = "custom: " + yf.Source
+                        Source = "custom: " + yf.Source,
+                        HiddenKind = hidden,
+                        HiddenReason = hidden == HiddenKind.None ? null : HiddenReason(a, kind, !found)
                     });
                 }
                 if (cat.Props.Count == 0) continue;
@@ -448,34 +489,63 @@ namespace PropViewer
             return on.TryGetValue(f.id, out v) ? v : f.defaultOn;
         }
 
-        static bool YtypHidden(Category c, Dictionary<string, bool> on)
+        enum YtypGroup { Normal, Strm, Map, Meta }
+
+        static YtypGroup GroupOf(Category c)
         {
-            foreach (var f in Filters.All)
-            {
-                if (f.kind != "ytyp" || !IsOn(on, f)) continue;
-                if (f.target == "archive")
-                {
-                    foreach (var seg in (c.Archive ?? "").Split('\\', '/'))
-                        if (seg.Length > 0 && Filters.Matches(f, seg)) return true;
-                }
-                else if (Filters.Matches(f, c.Name)) return true;
-            }
-            return false;
+            if (c.Custom) return YtypGroup.Normal;
+            if (Filters.Matches(Filters.Find("show_strm"), c.Name)) return YtypGroup.Strm;
+            if (Filters.Matches(Filters.Find("show_map"), c.Name)) return YtypGroup.Map;
+            var meta = Filters.Find("show_meta");
+            foreach (var seg in (c.Archive ?? "").Split('\\', '/'))
+                if (seg.Length > 0 && Filters.Matches(meta, seg)) return YtypGroup.Meta;
+            return YtypGroup.Normal;
         }
 
-        // Applies the name filters: a filter that is ON hides what it matches.
-        // Fills Category.Shown and returns the categories that are left (custom ones are never hidden by the ytyp filters).
+        static string GroupId(YtypGroup g)
+        {
+            switch (g)
+            {
+                case YtypGroup.Strm: return "show_map";    // streamed map sections merged into Map
+                case YtypGroup.Map: return "show_map";
+                case YtypGroup.Meta: return "show_map";   // metadata archives merged into Map
+                default: return "show_ytyp";
+            }
+        }
+
+        // A filter button that is ON (lit) shows its group; OFF hides it.
+        // Fills Category.Shown and returns the categories that are left.
         public static List<Category> Apply(List<Category> all, Dictionary<string, bool> on)
         {
-            int propMask = 0;
-            foreach (var f in Filters.All)
-                if (f.kind == "prop" && IsOn(on, f)) propMask |= 1 << f.bit;
+            bool Show(string id)
+            {
+                var f = Filters.Find(id);
+                return f != null && IsOn(on, f);
+            }
+            bool showMlo = Show("show_mlo"), showYdd = Show("show_ydd"), showModels = Show("show_models");
+            bool showMap = Show("show_map"), showHash = Show("show_hash");
+            int lodBit = 1 << Filters.Find("show_lod").bit;
+            int hashBit = 1 << Filters.Find("show_hash").bit;
 
             var res = new List<Category>();
             foreach (var c in all)
             {
-                if (!c.Custom && YtypHidden(c, on)) continue;
-                c.Shown = c.Props.Where(p => (p.Mask & propMask) == 0).ToList();
+                var group = GroupOf(c);
+                bool groupOn = Show(GroupId(group));
+
+                c.Shown = c.Props.Where(p =>
+                {
+                    switch (p.HiddenKind)
+                    {
+                        case HiddenKind.Mlo: return showMlo;
+                        case HiddenKind.Ydd: return showYdd;
+                        case HiddenKind.NoModel: return showModels;
+                    }
+                    bool lod = (p.Mask & lodBit) != 0;
+                    bool hash = (p.Mask & hashBit) != 0;
+                    if (lod || hash) return (lod && showMap) || (hash && showHash);
+                    return groupOn;
+                }).ToList();
                 if (c.Shown.Count == 0) continue;
                 res.Add(c);
             }
