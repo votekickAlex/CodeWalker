@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 2.0.1 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.2 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,9 +13,9 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-The [releases page](https://github.com/votekickAlex/CodeWalker/releases/tag/PropViewer-v2.0.1) has two artifacts:
-- `PropViewer_2.0.1_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
-- `PropViewer_2.0.1_x64-portable.zip` — portable build without an installer.
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.2 when published):
+- `PropViewer_2.0.2_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
+- `PropViewer_2.0.2_x64-portable.zip` — portable build without an installer.
 
 Starting a new copy of the installed app closes the previous one automatically.
 
@@ -48,7 +48,7 @@ PropViewer/bin/Release/net48/PropViewer.exe
    Favorites: the star button next to each list caption (or Ctrl+D) marks the selected item; favorites are shown first with a star (custom categories stay above the favorites). The star button under the caption filters the list to favorites only (in the archetype list: the favorite archetypes of all categories).
 4. Both lists have a search box (name contains). The "All" button next to the archetype search switches it to all categories at once; every row then shows its category and the category is highlighted on selection.
 5. Another game folder: type or pick it and press "Apply folder" (the tool restarts and loads it).
-6. Custom props: "Custom content..." takes folders (with subfolders), dlc .rpf archives and loose .ytyp / .ydr / .yft / .ytd files. They show up with the [custom] mark. A source can be switched off with its tick (without removing it); the tick is the only place that switches it, a click on the name just selects the row. The source added last is at the top. Custom ytyp are not hidden by the ytyp filters; models that no custom ytyp refers to are grouped by source. The list is remembered.
+6. Custom props: "Custom content..." takes folders (with subfolders), dlc .rpf archives and loose .ytyp / .ydr / .yft / .ytd / .ydd files. They show up with the [custom] mark. A source can be switched off with its tick (without removing it); the tick is the only place that switches it, a click on the name just selects the row. The source added last is at the top. Custom ytyp are not hidden by the ytyp filters; models that no custom ytyp refers to are grouped by source. The list is remembered.
 
 ## View bar above the preview
 A button that has a value other than the default one (Vertex colour, LOD) is highlighted like a switched on toggle.
@@ -60,7 +60,7 @@ A button that has a value other than the default one (Vertex colour, LOD) is hig
 - LOD (L) - level of detail that is shown
 - Background - background color of the preview. The picker has a hex field (paste `#RRGGBB`), RGB / HSB numbers and 10 presets (the default background is 7DB2B2); the preview follows while you choose.
 - HDR (H) - ON (default): the brightness adjusts itself to the scene, so the background color in the preview can differ from the chosen one. OFF: the background has exactly the chosen color.
-- Views from one side (numpad only, like in Blender): Num 1 front, Ctrl+Num 1 back, Num 3 right, Ctrl+Num 3 left, Num 7 top, Ctrl+Num 7 bottom. These views are orthographic; turning the view with the mouse or Num 4 6 8 2 (5 degrees per press) switches back to perspective.
+- Views from one side (numpad only, like in Blender): Num 1 front, Ctrl+Num 1 back, Num 3 right, Ctrl+Num 3 left, Num 7 top, Ctrl+Num 7 bottom. Num 9 switches to the opposite of the current side view (front↔back, right↔left, top↔bottom). These views are orthographic; turning the view with the mouse or Num 4 6 8 2 (5 degrees per press) switches back to perspective.
 
 ## Render (P, button "Render" on the view bar)
 Renders the selected prop into a png: P renders with the saved settings, Shift+P (or the "Render settings..." button) opens them: aspect ratio (1:1, 2:1, 1:2, 4:3, 3:2, 16:9, 21:9, 3:4, 2:3, 9:16 or custom), resolution (longer side: 16, 32, 64 ... 4096, powers of two like game textures; 512 by default), transparent background or the exact color of the Background button, HDR on / off, trimming of the empty edges, folder (default `H:\pictures\`). The prop is framed by its bounding box (and its geometry) so that its widest side touches the edge of the picture with 2 % free space (at least 3 pixels), from the current view direction. Files: `prop_render_front.png` (`_back`, `_left`, `_right`, `_top`, `_bottom` for the numpad views) or `prop_render_1.png`, `_2`, ... for a free view; existing files are never overwritten.
@@ -68,6 +68,13 @@ How it works: the prop is rendered on black and on white (without HDR), that giv
 Everything of this feature is in `RenderJob.cs`, `RenderComposer.cs`, `FrameReader.cs`, `SurfaceSizer.cs`, `RenderSettingsForm.cs` and the parts of `PreviewForm.cs` / `MainForm.cs` marked "[RENDER]" (to remove it: delete those files and parts).
 
 Renders can be bigger than the screen: the 3D surface is resized on its own (`SurfaceSizer.cs`), the window keeps its size. In HDR mode the chosen background color is applied to the HDR buffer too (its brightness is still adjusted by the HDR exposure; the renders have the exact color). The buttons of the main window do not take the keyboard focus, so the arrow keys keep working in the lists. After Alt+Tab, or a click in the preview, the focus goes back to the list of props; Up / Down switch the props even when the focus is somewhere else (and always in full screen).
+
+## Sets button
+`Sets` (next to `Render settings...`) opens a small modeless window for the selected entry:
+- for an `MLO` — a list of entity sets; ticking one adds its entities to the preview;
+- for a `ydd` — a list of the drawables inside the dictionary; tick one to show that model in the preview (all are unticked by default). Entity sets are also unticked by default.
+
+The button is enabled only for MLO and ydd entries.
 
 ## Hotkeys (F1 opens / closes the list in the program)
 - F - full screen preview on / off
@@ -84,6 +91,7 @@ Renders can be bigger than the screen: the 3D surface is resized on its own (`Su
 - Ctrl+D - add / remove favorite (selected category or archetype)
 - Ctrl+C - copy the name of the prop
 - Ctrl+E - export the prop (opens the export window)
+- Up / Down - switch props (also when the focus is elsewhere and in full screen)
 - Esc - leave full screen
 - F1 - hotkeys window on / off
 
@@ -98,7 +106,7 @@ The hotkeys are ignored while you type in a search box.
 Every selected prop is framed automatically: the whole bounding box fits the view, a three-quarter angle is used, thin props (doors, signs) are shown face-on and flat ones (mats) from above.
 
 ## Details under the preview
-The number of triangles is a traffic light: 2000 - 3999 green, 4000 - 9999 yellow, 10000 and more red. The details of the prop are shown below (size per axis: X / Y / Z, Z is up), along with an axes gizmo that shows how the model is turned in the view, and the buttons:
+For a normal prop the number of triangles is a traffic light: 2000 - 3999 green, 4000 - 9999 yellow, 10000 and more red. For an `MLO` the three lower cells show entities / rooms / portals; for a `YDD` they show the number of models. The details are shown below (size per axis: X / Y / Z, Z is up), along with an axes gizmo that shows how the model is turned in the view, and the buttons:
 - Copy name - copies the archetype name
 - Copy ytyp - copies the name of the ytyp (category) of the selected prop
 - Copy ytd - copies the name of the texture dictionary of the selected prop
@@ -115,11 +123,11 @@ Toggle buttons above the lists. A lit button shows its group; an unlit button hi
 - `Models` - uninitialized / assetless archetypes and drawable or fragment archetypes whose model file is missing (normally dropped).
 - `Unresolved` - prop names matching `0x*`.
 
-Entries from the last four groups are marked `[hidden]`; hovering over one explains the reason, and selecting one shows a placeholder instead of the 3D preview (there is no model to render, so Export and Render are disabled). Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
+`MLO`, `YDD` and `Models` entries are marked `[hidden]`; hovering over one explains the reason. Selecting an `MLO` entry renders all of its placed entities in the preview (the details show entity / room / portal counts); selecting a `YDD` renders the drawables enabled in the `Sets` window; other hidden entries without a model show a placeholder. Export and Render are disabled for hidden entries. `Unresolved` entries are ordinary props with `0x*` names — they are not marked `[hidden]`. Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
 
 ## Rules
-- listed: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives
-- skipped: ydd (drawable dictionaries), interior definitions, assetless / uninitialized archetypes
+- listed by default: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives
+- normally hidden (but available through the `MLO`, `YDD` and `Models` filters): interior definitions, drawable dictionaries, assetless / uninitialized archetypes and props whose model file is missing
 
 The window starts maximized and cannot be made smaller than its view bar needs. The version is shown in the title and in the header. The result of every custom content scan is shown in the status line.
 Settings (paths, key, filters) are stored in `settings.json` next to the exe. If something crashes, the details are written to `error.log` next to the exe.

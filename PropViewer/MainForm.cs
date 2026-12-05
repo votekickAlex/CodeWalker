@@ -76,6 +76,8 @@ namespace PropViewer
         CheckBox hdrBtn;
         Label versionLabel;
         Button renderBtn, renderSetBtn;                // [RENDER]
+        Button setsBtn;
+        SetsForm setsForm;
         bool renderBusy;
         RenderJob renderJob;
         System.Windows.Forms.Timer renderTimer;
@@ -313,8 +315,12 @@ namespace PropViewer
             renderSetBtn = NewButton("Render settings...");
             renderSetBtn.Margin = new Padding(0, 0, 5, 0);
             renderSetBtn.Click += (s, e) => OpenRenderSettings();
+            setsBtn = NewButton("Sets");
+            setsBtn.Margin = new Padding(0, 0, 5, 0);
+            setsBtn.Click += (s, e) => OpenSets();
             viewBar.Controls.Add(renderBtn);
             viewBar.Controls.Add(renderSetBtn);
+            viewBar.Controls.Add(setsBtn);
             renderTimer = new System.Windows.Forms.Timer { Interval = 100 };
             renderTimer.Tick += (s, e) => CheckRender();
             // the buttons get a fixed width that fits their longest text
@@ -328,6 +334,7 @@ namespace PropViewer
             FixWidth(hdrBtn, "HDR");
             FixWidth(renderBtn, "Render (P)");       // [RENDER]
             FixWidth(renderSetBtn, "Render settings...");
+            FixWidth(setsBtn, "Sets");
 
             split2.Panel2.Controls.Add(previewHost);
             split2.Panel2.Controls.Add(liveLabel);
@@ -471,7 +478,7 @@ namespace PropViewer
             customBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             customBtn.Enabled = false;
             customBtn.Click += (s, e) => OpenCustom();
-            tips.SetToolTip(customBtn, "Add folders, dlc .rpf archives or loose files with custom props");
+            tips.SetToolTip(customBtn, "Add folders, dlc .rpf archives or loose .ytyp / .ydr / .yft / .ytd / .ydd files with custom props");
             browseBtn = NewButton("Browse...");
             browseBtn.Location = new Point(ClientSize.Width - 240, 44);
             browseBtn.Size = new Size(100, 26);
@@ -526,9 +533,10 @@ namespace PropViewer
             tips.SetToolTip(skeletonBtn, "Shows the bones of the model, if it has a skeleton (hotkey S)");
             tips.SetToolTip(boundsBtn, "Shows the bounding box as black lines (hotkey B)");
             tips.SetToolTip(colourBtn, "Shows the vertex colours instead of the textures: off > colour 1 > 2 > 3 (hotkey V)");
-            tips.SetToolTip(viewBar, "Overlays, vertex colours, level of detail, background");
+            tips.SetToolTip(viewBar, "Overlays, vertex colours, level of detail, background, render and entity sets / ydd models");
             tips.SetToolTip(renderBtn, "Renders the selected prop into a png with the render settings (hotkey P)");     // [RENDER]
             tips.SetToolTip(renderSetBtn, "Aspect ratio, resolution, background, HDR, trimming and folder of the render (hotkey Shift+P)");
+            tips.SetToolTip(setsBtn, "Entity sets of an MLO or models inside a ydd (enabled only for those entries)");
             tips.SetToolTip(bgBtn, "Background colour of the preview (a flat colour: easy to cut out of screenshots)");
             tips.SetToolTip(hdrBtn, "ON: HDR, the brightness adjusts itself to the scene and the background colour changes with it.\nOFF: the background has exactly the chosen colour. (hotkey H)");
             tips.SetToolTip(versionLabel, "Prop Viewer version " + Program.Version);
@@ -741,9 +749,20 @@ namespace PropViewer
             c.Height = 26;
         }
 
+        float sideHeading = 270.0f, sidePitch = 0.0f;
+
         void ViewTo(float heading, float pitch)
         {
+            sideHeading = heading;
+            sidePitch = pitch;
             if (preview != null) preview.SetView(heading, pitch);
+        }
+
+        // Numpad 9: switch to the opposite side of the current view (as in Blender).
+        void ToggleSideView()
+        {
+            if (Math.Abs(sidePitch) > 1.0f) ViewTo(sideHeading, -sidePitch);   // top <-> bottom
+            else ViewTo(sideHeading + 180.0f, sidePitch);                     // front/back, left/right
         }
 
         static Panel NewSpacer()
@@ -795,6 +814,7 @@ namespace PropViewer
 
         void SetButtonsEnabled(bool on)
         {
+            if (setsBtn != null) setsBtn.Enabled = false;   // enabled per selection in ShowSelected
             copyBtn.Enabled = on;
             copyYtypBtn.Enabled = on;
             copyYtdBtn.Enabled = on;
@@ -1016,6 +1036,57 @@ namespace PropViewer
         // ====================================================================
         //  [RENDER] render of the selected prop into a png (see RenderJob.cs)
         // ====================================================================
+
+        void OpenSets()
+        {
+            var p = propList.SelectedItem as PropItem;
+            if (preview == null || p == null) return;
+            if (setsForm != null && !setsForm.IsDisposed)
+            {
+                setsForm.BringToFront();
+                return;
+            }
+
+            if (p.HiddenKind == HiddenKind.Mlo && p.Arch is MloArchetype mlo)
+            {
+                var names = new List<string>();
+                var sets = new List<MCMloEntitySet>();
+                if (mlo.entitySets != null)
+                    foreach (var set in mlo.entitySets)
+                    {
+                        if (set == null) continue;
+                        set.ForceVisible = false;       // all sets start hidden
+                        sets.Add(set);
+                        names.Add(Library.HashName(set._Data.name) + "  (" + (set.Entities != null ? set.Entities.Length : 0) + " entities)");
+                    }
+                setsForm = new SetsForm("MLO entity sets - " + p.Name, names, null, (i, on) =>
+                {
+                    if (i < 0 || i >= sets.Count) return;
+                    sets[i].ForceVisible = on;
+                    preview.RefreshSets();
+                });
+            }
+            else if (p.HiddenKind == HiddenKind.Ydd)
+            {
+                var names = preview.EnsureYdd(p);
+                if (names == null || names.Count == 0)
+                {
+                    MessageBox.Show(this, "No drawables found in this ydd.", "Sets", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                var enabled = preview.YddEnabled;
+                if (enabled != null)
+                    for (int i = 0; i < enabled.Length; i++) enabled[i] = false;   // all models start hidden
+                setsForm = new SetsForm("YDD models - " + p.Name, names, null, (i, on) => preview.SetYddEnabled(i, on));
+            }
+            else
+            {
+                MessageBox.Show(this, "Sets are available for MLO and ydd entries.", "Sets", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            setsForm.FormClosed += (s, e) => { setsForm = null; };
+            setsForm.Show(this);
+        }
 
         void OpenRenderSettings()
         {
@@ -1344,6 +1415,7 @@ namespace PropViewer
 
         void ShowSelected()
         {
+            if (setsForm != null && !setsForm.IsDisposed) setsForm.Close();
             var p = propList.SelectedItem as PropItem;
             if (p == null)
             {
@@ -1353,11 +1425,29 @@ namespace PropViewer
             }
 
             bool hidden = p.HiddenKind != HiddenKind.None;
+            bool mlo = hidden && p.HiddenKind == HiddenKind.Mlo && p.Arch is MloArchetype;
+            bool ydd = hidden && p.HiddenKind == HiddenKind.Ydd;
+            List<string> yddNames = null;
+            bool hasSets = false;
+            if (mlo)
+            {
+                var ma = (MloArchetype)p.Arch;
+                hasSets = ma.entitySets != null && ma.entitySets.Any(s => s != null && s.Entities != null && s.Entities.Length > 0);
+            }
+            else if (ydd && preview != null)
+            {
+                yddNames = preview.EnsureYdd(p);
+                hasSets = yddNames != null && yddNames.Count > 1;
+            }
             SetButtonsEnabled(true);                     // Copy name / ytyp / ytd work for any archetype
+            if (setsBtn != null) setsBtn.Enabled = hasSets;
             if (hidden)
             {
-                extractBtn.Enabled = false;              // no model file to export
+                extractBtn.Enabled = false;              // no single model file to export
                 if (lodBtn != null) lodBtn.Enabled = false;
+            }
+            if (hidden && !mlo && !ydd)
+            {
                 placeholder.Text = "No model to preview: " + (p.HiddenReason ?? "hidden archetype");
                 placeholder.Visible = true;
                 if (preview != null) preview.Visible = false;
@@ -1380,6 +1470,21 @@ namespace PropViewer
                 values[6] = "-";
                 values[7] = "-";
                 values[8] = "-";
+                values[9] = "-";
+                values[10] = "-";
+            }
+            if (mlo)
+            {
+                var ma = (MloArchetype)p.Arch;
+                values[1] = "MLO interior";
+                values[8] = "entities: " + (ma.entities != null ? ma.entities.Length : 0);
+                values[9] = "rooms: " + (ma.rooms != null ? ma.rooms.Length : 0);
+                values[10] = "portals: " + (ma.portals != null ? ma.portals.Length : 0);
+            }
+            if (ydd)
+            {
+                values[1] = "YDD dictionary";
+                values[8] = "models: " + (yddNames != null ? yddNames.Count : 0);
                 values[9] = "-";
                 values[10] = "-";
             }
@@ -1691,6 +1796,7 @@ namespace PropViewer
                         case Keys.NumPad1: ViewTo(ctrl ? 90.0f : 270.0f, 0.0f); return true;
                         case Keys.NumPad3: ViewTo(ctrl ? 180.0f : 0.0f, 0.0f); return true;
                         case Keys.NumPad7: ViewTo(270.0f, ctrl ? -TopPitch : TopPitch); return true;
+                        case Keys.NumPad9: ToggleSideView(); return true;
                         case Keys.NumPad4: if (!ctrl) { preview.Orbit(-step, 0.0f); return true; } break;
                         case Keys.NumPad6: if (!ctrl) { preview.Orbit(step, 0.0f); return true; } break;
                         case Keys.NumPad8: if (!ctrl) { preview.Orbit(0.0f, step); return true; } break;

@@ -177,6 +177,7 @@ namespace PropViewer
         public static List<Category> Build(GameFileCache cache)
         {
             var byName = new Dictionary<string, Category>(StringComparer.OrdinalIgnoreCase);
+            AllArchetypes = new Dictionary<uint, Archetype>();
             if (cache.YtypDict == null || cache.YdrDict == null || cache.YftDict == null) return new List<Category>();
 
             foreach (var y in cache.YtypDict.Values)
@@ -184,6 +185,13 @@ namespace PropViewer
                 if (y == null) continue;
                 var list = y.AllArchetypes;
                 if (list == null || list.Length == 0) continue;
+                foreach (var a in list)
+                {
+                    if (a == null) continue;
+                    if (a.Hash.Hash != 0) AllArchetypes[a.Hash.Hash] = a;
+                    if (a._BaseArchetypeDef.name.Hash != 0) AllArchetypes[a._BaseArchetypeDef.name.Hash] = a;
+                    if (a._BaseArchetypeDef.assetName.Hash != 0) AllArchetypes[a._BaseArchetypeDef.assetName.Hash] = a;
+                }
 
                 var cat = new Category
                 {
@@ -233,7 +241,7 @@ namespace PropViewer
 
         static bool Wanted(string nameLower)
         {
-            return nameLower.EndsWith(".ytyp") || nameLower.EndsWith(".ydr") || nameLower.EndsWith(".yft") || nameLower.EndsWith(".ytd");
+            return nameLower.EndsWith(".ytyp") || nameLower.EndsWith(".ydr") || nameLower.EndsWith(".yft") || nameLower.EndsWith(".ytd") || nameLower.EndsWith(".ydd");
         }
 
         static string NoExt(string name)
@@ -303,8 +311,24 @@ namespace PropViewer
         // Summary of the last custom content scan (shown in the status line)
         public static string LastReport = "";
 
+        // Lookups for archetypes / files coming from custom content. The MLO preview needs them
+        // to resolve the entities of an interior that references custom models.
+        // Every archetype from the game ytyp, keyed by hash / name / asset name.
+        // Entity definitions reference archetypes by name, which is not always the same as Archetype.Hash.
+        public static Dictionary<uint, Archetype> AllArchetypes = new Dictionary<uint, Archetype>();
+        public static Dictionary<uint, Archetype> CustomArchetypes = new Dictionary<uint, Archetype>();
+        public static Dictionary<uint, CustomFile> CustomYdr = new Dictionary<uint, CustomFile>();
+        public static Dictionary<uint, CustomFile> CustomYft = new Dictionary<uint, CustomFile>();
+        public static Dictionary<uint, CustomFile> CustomYtd = new Dictionary<uint, CustomFile>();
+        public static Dictionary<uint, CustomFile> CustomYdd = new Dictionary<uint, CustomFile>();
+
         public static List<Category> BuildCustom(GameFileCache cache, List<string> paths, Action<string> status)
         {
+            CustomArchetypes = new Dictionary<uint, Archetype>();
+            CustomYdr = new Dictionary<uint, CustomFile>();
+            CustomYft = new Dictionary<uint, CustomFile>();
+            CustomYtd = new Dictionary<uint, CustomFile>();
+            CustomYdd = new Dictionary<uint, CustomFile>();
             var log = new System.Text.StringBuilder();
             int failedYtyp = 0, emptyYtyp = 0, loadedYtyp = 0;
             try
@@ -357,6 +381,7 @@ namespace PropViewer
             var ydr = new Dictionary<uint, CustomFile>();
             var yft = new Dictionary<uint, CustomFile>();
             var ytd = new Dictionary<uint, CustomFile>();
+            var ydd = new Dictionary<uint, CustomFile>();
             var ytyps = new List<CustomFile>();
 
             foreach (var f in files)
@@ -367,6 +392,7 @@ namespace PropViewer
                 if (f.Name.EndsWith(".ydr")) ydr[h] = f;
                 else if (f.Name.EndsWith(".yft")) yft[h] = f;
                 else if (f.Name.EndsWith(".ytd")) ytd[h] = f;
+                else if (f.Name.EndsWith(".ydd")) ydd[h] = f;
                 else if (f.Name.EndsWith(".ytyp")) ytyps.Add(f);
             }
 
@@ -386,6 +412,15 @@ namespace PropViewer
                     continue;
                 }
                 loadedYtyp++;
+
+                if (y.AllArchetypes != null)
+                    foreach (var ca in y.AllArchetypes)
+                    {
+                        if (ca == null) continue;
+                        CustomArchetypes[ca.Hash.Hash] = ca;
+                        CustomArchetypes[ca._BaseArchetypeDef.name.Hash] = ca;
+                        CustomArchetypes[ca._BaseArchetypeDef.assetName.Hash] = ca;
+                    }
 
                 var cat = new Category { Name = NoExt(yf.Name), Archive = yf.Source, Custom = true };
                 foreach (var a in y.AllArchetypes)
@@ -472,7 +507,12 @@ namespace PropViewer
 
             int nydr = ydr.Count, nyft = yft.Count, nytd = ytd.Count;
             int props = res.Sum(c => c.Props.Count);
-            LastReport = "Custom content: " + files.Count + " files (" + ytyps.Count + " ytyp, " + nydr + " ydr, " + nyft + " yft, " + nytd + " ytd) -> " +
+            CustomYdr = ydr;
+            CustomYft = yft;
+            CustomYtd = ytd;
+            CustomYdd = ydd;
+
+            LastReport = "Custom content: " + files.Count + " files (" + ytyps.Count + " ytyp, " + nydr + " ydr, " + nyft + " yft, " + nytd + " ytd, " + ydd.Count + " ydd) -> " +
                          res.Count + " categories, " + props + " props" +
                          ((failedYtyp + emptyYtyp) > 0 ? "; " + (failedYtyp + emptyYtyp) + " ytyp skipped" : "") + ".";
             log.AppendLine(LastReport);

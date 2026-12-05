@@ -5,6 +5,7 @@ using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using Matrix = SharpDX.Matrix;
@@ -53,6 +54,34 @@ namespace PropViewer
         bool txdTried;
         string loadError;
         DrawableBase curDrawable;
+
+        // Whole-interior preview: an MLO is a set of placed entities, not a single drawable.
+        class MloItem
+        {
+            public YmapEntityDef Entity;
+            public Archetype Arch;
+            public bool Fragment;
+            public uint Key;
+            public uint GameKey;
+            public CustomFile Custom;
+            public YdrFile Ydr;
+            public YftFile Yft;
+            public YtdFile Txd;
+            public DateTime NextRequest;
+        }
+        List<MloItem> mloItems;
+        bool mloKeepCamera;
+        YmapEntityDef mloRoot;
+        Vector3 mloMin, mloMax;
+        int mloTotal, mloLoaded, mloGameCount, mloCustomCount, mloMissingCount;
+        string mloStatus;
+
+        // YDD dictionary preview
+        PropItem yddProp;
+        YddFile ydd;
+        List<string> yddNames;
+        bool[] yddEnabled;
+        Vector3 yddMin, yddMax;
         List<VertexTypePC> wireVerts;
         public volatile bool UseHdr;           // false: the background has exactly the chosen colour
         volatile int bgR = 181, bgG = 234, bgB = 215;
@@ -421,6 +450,325 @@ namespace PropViewer
 
         // ---------- drawing the selected prop (render thread) ----------
 
+        static bool FindModelKey(GameFileCache cache, Archetype a, bool fragment, out uint key)
+        {
+            var dict = fragment ? cache.YftDict : cache.YdrDict;
+            key = a.Hash.Hash;
+            if (dict != null && dict.ContainsKey(key)) return true;
+            key = a._BaseArchetypeDef.name.Hash;
+            return dict != null && dict.ContainsKey(key);
+        }
+
+        static CustomFile FindCustomFile(Dictionary<uint, CustomFile> files, Archetype a)
+        {
+            CustomFile f;
+            if (files.TryGetValue(a.Hash.Hash, out f)) return f;
+            if (files.TryGetValue(a._BaseArchetypeDef.name.Hash, out f)) return f;
+            return null;
+        }
+
+        MloItem BuildMloItem(MCEntityDef e, int index)
+        {
+            if (e == null) return null;
+            var ye = new YmapEntityDef(mloRoot, e, index);
+            uint hash = e._Data.archetypeName.Hash;
+            var arch = cache.GetArchetype(hash);
+            if (arch == null) Library.AllArchetypes.TryGetValue(hash, out arch);
+            if (arch == null) Library.CustomArchetypes.TryGetValue(hash, out arch);
+            if (arch == null)
+            {
+                // Some interiors reference archetypes by name rather than by the hash stored in the ytyp.
+                var name = JenkIndex.TryGetString(hash);
+                if (!string.IsNullOrEmpty(name))
+                {
+                    foreach (var kv in Library.AllArchetypes)
+                        if (string.Equals(Library.ArchetypeName(kv.Value), name, StringComparison.OrdinalIgnoreCase)) { arch = kv.Value; break; }
+                    if (arch == null)
+                        foreach (var kv in Library.CustomArchetypes)
+                            if (string.Equals(Library.ArchetypeName(kv.Value), name, StringComparison.OrdinalIgnoreCase)) { arch = kv.Value; break; }
+                }
+            }
+            if (arch == null) { mloMissingCount++; return null; }
+            ye.SetArchetype(arch);
+
+            bool frag = arch._BaseArchetypeDef.assetType == rage__fwArchetypeDef__eAssetType.ASSET_TYPE_FRAGMENT;
+            uint gameKey = 0;
+            bool hasGame = FindModelKey(cache, arch, frag, out gameKey);
+            uint key = 0;
+            var customFiles = frag ? Library.CustomYft : Library.CustomYdr;
+            var custom = FindCustomFile(customFiles, arch);
+            // Prefer the game model: custom files can share hashes with game props but be broken or of another type.
+            // Custom files are used only when the model does not exist in the game archives.
+            if (hasGame)
+            {
+                key = gameKey;
+                custom = null;
+            }
+            else if (custom != null)
+                key = customFiles.ContainsKey(arch.Hash.Hash) ? arch.Hash.Hash : arch._BaseArchetypeDef.name.Hash;
+            else return null;
+
+            if (hasGame) mloGameCount++;
+            else if (custom != null) mloCustomCount++;
+
+            var item = new MloItem { Entity = ye, Arch = arch, Fragment = frag, Key = key, GameKey = hasGame ? gameKey : 0, Custom = custom };
+            try
+            {
+                if (custom != null)
+                {
+                    if (frag) item.Yft = custom.Load<YftFile>(162);
+                    else item.Ydr = custom.Load<YdrFile>(165);
+                    // A modded file with the same hash can be broken or of the wrong type: fall back to the game model.
+                    if ((frag && (item.Yft == null || item.Yft.Fragment == null)) ||
+                        (!frag && (item.Ydr == null || item.Ydr.Drawable == null)))
+                    {
+                        item.Custom = null;
+                        custom = null;
+                        if (hasGame)
+                        {
+                            key = gameKey;
+                            item.Key = gameKey;
+                            if (frag) item.Yft = cache.GetYft(gameKey);
+                            else item.Ydr = cache.GetYdr(gameKey);
+                        }
+                    }
+                }
+                else if (frag) item.Yft = cache.GetYft(key);
+                else item.Ydr = cache.GetYdr(key);
+
+                uint th = arch._BaseArchetypeDef.textureDictionary.Hash;
+                CustomFile tfile;
+                if (th != 0 && Library.CustomYtd.TryGetValue(th, out tfile))
+                {
+                    item.Txd = tfile.Load<YtdFile>(13);
+                    if (item.Txd != null && item.Txd.TextureDict == null) item.Txd = null;
+                }
+            }
+            catch { }
+
+            if (item.Ydr != null || item.Yft != null) mloLoaded++;
+            mloMin = Vector3.Min(mloMin, ye.BBMin);
+            mloMax = Vector3.Max(mloMax, ye.BBMax);
+            return item;
+        }
+
+        // An MLO is rendered as all of its placed entities, not as one drawable.
+        void RenderMlo(MloArchetype mlo)
+        {
+            if (mloItems == null)
+            {
+                mloRoot = new YmapEntityDef();
+                mloRoot.Position = Vector3.Zero;
+                mloRoot.Orientation = Quaternion.Identity;
+                mloRoot.Scale = Vector3.One;
+
+                var items = new List<MloItem>();
+                var ents = mlo.entities ?? new MCEntityDef[0];
+                mloTotal = ents.Length;
+                mloLoaded = 0;
+                mloGameCount = 0;
+                mloCustomCount = 0;
+                mloMissingCount = 0;
+                mloMin = new Vector3(float.MaxValue);
+                mloMax = new Vector3(float.MinValue);
+
+                int index = 0;
+                foreach (var e in ents)
+                {
+                    var item = BuildMloItem(e, index++);
+                    if (item != null) items.Add(item);
+                }
+                if (mlo.entitySets != null)
+                    foreach (var set in mlo.entitySets)
+                    {
+                        if (set == null || !set.ForceVisible || set.Entities == null) continue;
+                        foreach (var e in set.Entities)
+                        {
+                            var item = BuildMloItem(e, index++);
+                            if (item != null) items.Add(item);
+                        }
+                    }
+                mloItems = items;
+                mloStatus = "MLO: " + mloLoaded + "/" + mloTotal + " models (game " + mloGameCount +
+                            ", custom " + mloCustomCount + ", unresolved " + mloMissingCount + ")";
+                if (!mloKeepCamera) fitDone = false;
+                mloKeepCamera = false;
+                statsItem = null;
+                Stats = null;
+            }
+
+            if (!fitDone && mloLoaded > 0 && mloMin.X <= mloMax.X)
+            {
+                FitBox(mloMin, mloMax);
+                fitDone = true;
+            }
+            if (focusRequested)
+            {
+                focusRequested = false;
+                if (mloLoaded > 0 && mloMin.X <= mloMax.X) FitBox(mloMin, mloMax);
+            }
+            if (viewRequested)
+            {
+                viewRequested = false;
+                if (mloLoaded > 0 && mloMin.X <= mloMax.X) FitBox(mloMin, mloMax, reqHeading, reqPitch);
+            }
+
+            int drawn = 0;
+            foreach (var item in mloItems)
+            {
+                uint txd = item.Arch._BaseArchetypeDef.textureDictionary.Hash;
+                TextureDictionary extra = (item.Txd != null) ? item.Txd.TextureDict : null;
+                if (!item.Fragment)
+                {
+                    if (item.Ydr == null && item.Custom != null)
+                    {
+                        try { item.Ydr = item.Custom.Load<YdrFile>(165); } catch { }
+                        if (item.Ydr == null || item.Ydr.Drawable == null)
+                        {
+                            item.Custom = null;
+                            if (item.GameKey != 0) item.Key = item.GameKey;
+                        }
+                    }
+                    if (item.Custom == null && item.Key != 0 &&
+                        (item.Ydr == null || (!item.Ydr.Loaded && DateTime.UtcNow >= item.NextRequest)))
+                    {
+                        item.Ydr = cache.GetYdr(item.Key);
+                        item.NextRequest = DateTime.UtcNow.AddSeconds(1.0);
+                    }
+                    if (item.Ydr != null && item.Ydr.Loaded && item.Ydr.Drawable != null)
+                    {
+                        renderer.RenderDrawable(item.Ydr.Drawable, item.Arch, item.Entity, txd, extra);
+                        drawn++;
+                    }
+                }
+                else
+                {
+                    if (item.Yft == null && item.Custom != null)
+                    {
+                        try { item.Yft = item.Custom.Load<YftFile>(162); } catch { }
+                        if (item.Yft == null || item.Yft.Fragment == null)
+                        {
+                            item.Custom = null;
+                            if (item.GameKey != 0) item.Key = item.GameKey;
+                        }
+                    }
+                    if (item.Custom == null && item.Key != 0 &&
+                        (item.Yft == null || (!item.Yft.Loaded && DateTime.UtcNow >= item.NextRequest)))
+                    {
+                        item.Yft = cache.GetYft(item.Key);
+                        item.NextRequest = DateTime.UtcNow.AddSeconds(1.0);
+                    }
+                    if (item.Yft != null && item.Yft.Loaded && item.Yft.Fragment != null)
+                    {
+                        renderer.RenderFragment(item.Arch, item.Entity, item.Yft.Fragment, txd);
+                        drawn++;
+                    }
+                }
+            }
+
+            curDrawable = null;
+            wireVerts = null;
+            boundsVerts = mloLoaded > 0 && mloMin.X <= mloMax.X ? BuildBox(mloMin, mloMax) : null;
+            StatusText = (mloStatus ?? "") + "  drawn " + drawn;
+        }
+
+        public void RefreshSets()
+        {
+            mloKeepCamera = true;            // the scene is rebuilt, but the camera stays where the user put it
+            mloItems = null;
+        }
+
+        public List<string> EnsureYdd(PropItem p)
+        {
+            if (ydd != null && ReferenceEquals(yddProp, p) && yddNames != null) return yddNames;
+            yddProp = p;
+            ydd = null;
+            yddNames = new List<string>();
+            yddEnabled = null;
+
+            uint key = (p.Arch != null) ? p.Arch.DrawableDict.Hash : 0;
+            CustomFile custom = null;
+            if (p.Arch != null)
+            {
+                if (!Library.CustomYdd.TryGetValue(key, out custom))
+                    Library.CustomYdd.TryGetValue(p.Arch._BaseArchetypeDef.name.Hash, out custom);
+            }
+            YddFile file = null;
+            try
+            {
+                if (custom != null) file = custom.Load<YddFile>(165);
+                else if (key != 0) file = cache.GetYdd(key);
+            }
+            catch { }
+            ydd = file;
+            if (file != null && file.Drawables != null)
+            {
+                foreach (var d in file.Drawables)
+                    yddNames.Add(d != null && !string.IsNullOrEmpty(d.Name) ? d.Name : "drawable " + (yddNames.Count + 1));
+                yddEnabled = Enumerable.Repeat(true, yddNames.Count).ToArray();
+            }
+            return yddNames;
+        }
+
+        public bool[] YddEnabled { get { return yddEnabled; } }
+
+        public void SetYddEnabled(int index, bool value)
+        {
+            if (yddEnabled != null && index >= 0 && index < yddEnabled.Length) yddEnabled[index] = value;
+        }
+
+        void RenderYdd(PropItem p)
+        {
+            if (ydd == null || !ReferenceEquals(yddProp, p)) EnsureYdd(p);
+            if (ydd == null || ydd.Drawables == null)
+            {
+                StatusText = "Could not load the drawable dictionary";
+                return;
+            }
+
+            if (!fitDone)
+            {
+                Vector3 bmin = new Vector3(float.MaxValue), bmax = new Vector3(float.MinValue);
+                bool any = false;
+                foreach (var d in ydd.Drawables)
+                {
+                    if (d == null) continue;
+                    var c = d.BoundingCenter;
+                    float r = Math.Max(0.01f, d.BoundingSphereRadius);
+                    bmin = Vector3.Min(bmin, c - new Vector3(r));
+                    bmax = Vector3.Max(bmax, c + new Vector3(r));
+                    any = true;
+                }
+                if (any) { yddMin = bmin; yddMax = bmax; FitBox(bmin, bmax); }
+                fitDone = true;
+            }
+            if (focusRequested)
+            {
+                focusRequested = false;
+                if (yddMin.X <= yddMax.X) FitBox(yddMin, yddMax);
+            }
+            if (viewRequested)
+            {
+                viewRequested = false;
+                if (yddMin.X <= yddMax.X) FitBox(yddMin, yddMax, reqHeading, reqPitch);
+            }
+
+            uint txd = (p.Arch != null) ? p.Arch._BaseArchetypeDef.textureDictionary.Hash : 0;
+            int shown = 0;
+            for (int i = 0; i < ydd.Drawables.Length; i++)
+            {
+                if (yddEnabled == null || i >= yddEnabled.Length || !yddEnabled[i]) continue;
+                var d = ydd.Drawables[i];
+                if (d == null) continue;
+                renderer.RenderDrawable(d, p.Arch, null, txd);
+                shown++;
+            }
+            curDrawable = null;
+            wireVerts = null;
+            Stats = null;
+            StatusText = "YDD: " + shown + " of " + ydd.Drawables.Length + " models shown";
+        }
+
         void RenderProp()
         {
             var p = pending;
@@ -440,6 +788,19 @@ namespace PropViewer
                 Stats = null;
                 lodModels = null;
                 LodText = "LOD: -";
+                mloItems = null;
+                mloKeepCamera = false;
+                mloRoot = null;
+                mloTotal = 0;
+                mloLoaded = 0;
+                mloGameCount = 0;
+                mloCustomCount = 0;
+                mloMissingCount = 0;
+                mloStatus = null;
+                yddProp = null;
+                ydd = null;
+                yddNames = null;
+                yddEnabled = null;
                 requestStart = DateTime.UtcNow;
                 nextRequest = DateTime.MinValue;
             }
@@ -451,6 +812,17 @@ namespace PropViewer
             }
 
             var now = DateTime.UtcNow;
+
+            if (active.HiddenKind == HiddenKind.Mlo && active.Arch is MloArchetype mlo)
+            {
+                RenderMlo(mlo);
+                return;
+            }
+            if (active.HiddenKind == HiddenKind.Ydd)
+            {
+                RenderYdd(active);
+                return;
+            }
 
             // texture dictionary that comes with custom content
             if (active.Txd != null && !txdTried)
@@ -786,7 +1158,12 @@ namespace PropViewer
                 bmin = new Vector3(-1.0f);
                 bmax = new Vector3(1.0f);
             }
+            FitBox(bmin, bmax, headingOverride, pitchOverride);
+        }
 
+        // Frames an arbitrary bounding box (a whole MLO has many separate entities).
+        void FitBox(Vector3 bmin, Vector3 bmax, float headingOverride = float.NaN, float pitchOverride = float.NaN)
+        {
             Vector3 center = (bmin + bmax) * 0.5f;
             Vector3 size = bmax - bmin;
             boundsVerts = BuildBox(bmin, bmax);

@@ -9,7 +9,7 @@
     <AssemblyName>PropViewer</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RootNamespace>PropViewer</RootNamespace>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <Product>Prop Viewer</Product>
     <AssemblyTitle>Prop Viewer</AssemblyTitle>
     <Description>Prop Viewer by !votekickAlex</Description>

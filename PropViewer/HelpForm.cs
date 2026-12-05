@@ -26,13 +26,15 @@ namespace PropViewer
             "  Ctrl+D     add / remove favorite (selected category or archetype)\r\n" +
             "  Ctrl+C     copy the name of the prop\r\n" +
             "  Ctrl+E     export the prop (opens the export window)\r\n" +
+            "  Up / Down  switch props (also when the focus is elsewhere and in full screen)\r\n" +
             "  Esc        leave full screen\r\n" +
             "  F1         this window on / off\r\n" +
             "\r\n" +
             "VIEWS (numpad only, like in Blender; orthographic until you turn the view)\r\n" +
             "\r\n" +
             "  Num 1 / Ctrl+Num 1   front / back     Num 3 / Ctrl+Num 3   right / left\r\n" +
-            "  Num 7 / Ctrl+Num 7   top / bottom     Num 4 6 8 2   turn the view by 5 degrees\r\n" +
+            "  Num 7 / Ctrl+Num 7   top / bottom     Num 9   opposite view (front<->back, right<->left, top<->bottom)\r\n" +
+            "  Num 4 6 8 2   turn the view by 5 degrees\r\n" +
             "\r\n" +
             "MOUSE IN THE PREVIEW\r\n" +
             "\r\n" +
