@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 2.0.2 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.3 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,7 +13,7 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.2 when published):
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.3 when published):
 - `PropViewer_2.0.2_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
 - `PropViewer_2.0.2_x64-portable.zip` — portable build without an installer.
 
@@ -73,6 +73,7 @@ Renders can be bigger than the screen: the 3D surface is resized on its own (`Su
 `Sets` (next to `Render settings...`) opens a small modeless window for the selected entry:
 - for an `MLO` — a list of entity sets; ticking one adds its entities to the preview;
 - for a `ydd` — a list of the drawables inside the dictionary; tick one to show that model in the preview (all are unticked by default). Entity sets are also unticked by default.
+- for a ped — its components / drawables; all are ticked by default, unticking one hides it in the preview.
 
 The button is enabled only for MLO and ydd entries.
 
@@ -120,10 +121,11 @@ Toggle buttons above the lists. A lit button shows its group; an unlit button hi
 - `Map` - categories named `*_strm` or `*_metadata*`, categories inside `*_metadata.rpf` archives, and prop names matching `*_lod` / `*_lod_*` / `*_slod*` (LOD models).
 - `MLO` - interior definitions (normally dropped).
 - `YDD` - drawable dictionaries (normally dropped).
+- `Peds` - ped models, both game and custom (peds.ymt entries from custom content).
 - `Models` - uninitialized / assetless archetypes and drawable or fragment archetypes whose model file is missing (normally dropped).
 - `Unresolved` - prop names matching `0x*`.
 
-`MLO`, `YDD` and `Models` entries are marked `[hidden]`; hovering over one explains the reason. Selecting an `MLO` entry renders all of its placed entities in the preview (the details show entity / room / portal counts); selecting a `YDD` renders the drawables enabled in the `Sets` window; other hidden entries without a model show a placeholder. Export and Render are disabled for hidden entries. `Unresolved` entries are ordinary props with `0x*` names — they are not marked `[hidden]`. Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
+`Models` entries are marked `[hidden]`; `MLO`, `YDD` and `Peds` entries are not; hovering over one explains the reason. Selecting an `MLO` entry renders all of its placed entities in the preview (the details show entity / room / portal counts); selecting a `YDD` renders the drawables enabled in the `Sets` window; other hidden entries without a model show a placeholder. Export and Render are disabled for hidden entries. `Unresolved` entries are ordinary props with `0x*` names — they are not marked `[hidden]`. Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
 
 ## Rules
 - listed by default: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives

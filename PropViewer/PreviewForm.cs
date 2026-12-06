@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Matrix = SharpDX.Matrix;
@@ -82,6 +84,23 @@ namespace PropViewer
         List<string> yddNames;
         bool[] yddEnabled;
         Vector3 yddMin, yddMax;
+
+        // Ped preview
+        PropItem pedProp;
+        Ped ped;
+        YddFile pedYdd;
+        YftFile pedYft;
+        YtdFile pedYtd;
+        DateTime pedNextRequest;
+        List<string> pedNames;
+        bool[] pedEnabled;
+        int pedListCount = -1;
+        List<DrawableBase> pedDrawables = new List<DrawableBase>();
+        List<DrawableBase> pedCustomDrawables = new List<DrawableBase>();
+        List<DrawableBase> pedSourceDrawables = new List<DrawableBase>();
+        List<Texture> pedTextures = new List<Texture>();
+        bool pedFromCombined;
+        Vector3 pedMin, pedMax;
         List<VertexTypePC> wireVerts;
         public volatile bool UseHdr;           // false: the background has exactly the chosen colour
         volatile int bgR = 181, bgG = 234, bgB = 215;
@@ -421,6 +440,7 @@ namespace PropViewer
 
         // ---------- content loading ----------
 
+        [HandleProcessCorruptedStateExceptions]
         void ContentThread()
         {
             while (formOpen && !IsDisposed)
@@ -442,6 +462,12 @@ namespace PropViewer
                 catch (Exception ex)
                 {
                     Console.WriteLine("Content thread: " + ex.Message);
+                    if (ex is AccessViolationException)
+                    {
+                        // A broken custom texture can crash D3D while it is being uploaded.
+                        // The exception is swallowed so the app survives; the texture cache is cleared on the next ped switch.
+                        Console.WriteLine("Content thread: bad texture skipped");
+                    }
                 }
 
                 if (!pendingWork) Thread.Sleep(1);
@@ -769,6 +795,370 @@ namespace PropViewer
             StatusText = "YDD: " + shown + " of " + ydd.Drawables.Length + " models shown";
         }
 
+        public List<string> EnsurePed(PropItem p, bool force = false)
+        {
+            if (p == null) return new List<string>();
+            if (pedCustomDrawables == null) pedCustomDrawables = new List<DrawableBase>();
+            if (pedSourceDrawables == null) pedSourceDrawables = new List<DrawableBase>();
+            if (Library.CustomYdd == null) Library.CustomYdd = new Dictionary<uint, CustomFile>();
+            if (force && ReferenceEquals(pedProp, p))
+            {
+                SortPedDrawables(false);
+                return pedNames;
+            }
+            if (ReferenceEquals(pedProp, p) && pedNames != null &&
+                (p.Custom != null || p.PedYmt != null || ped != null)) return pedNames;
+            pedProp = p;
+            ped = null;
+            pedYdd = null;
+            pedYft = null;
+            pedYtd = null;
+            fitDone = false;
+            pedNames = new List<string>();
+
+            if (p.Custom != null || p.PedYmt != null)
+            {
+                pedCustomDrawables = new List<DrawableBase>();
+                pedSourceDrawables = new List<DrawableBase>();
+                pedTextures = new List<Texture>();
+                pedYdd = null;
+                var prefix = (p.Name ?? "").ToLowerInvariant() + "^";
+                var yddFiles = Library.CustomYdd.Values.Where(f => f.Name.StartsWith(prefix)).ToList();
+                if (yddFiles.Count == 0 && p.Custom != null) yddFiles.Add(p.Custom);
+                foreach (var yf in yddFiles)
+                {
+                    try
+                    {
+                        var ydd = yf.Load<YddFile>(165);
+                        if (ydd != null && ydd.Drawables != null)
+                            foreach (var d in ydd.Drawables)
+                                if (d != null)
+                                {
+                                    pedCustomDrawables.Add(d);
+                                }
+                    }
+                    catch { }
+                }
+                if (p.PedYft != null) try { pedYft = p.PedYft.Load<YftFile>(162); } catch { }
+            }
+            else
+            {
+                // Fast path: a single combined ydd for the ped. Some peds only have per-component
+                // ydd files, then the standard Ped loader is needed.
+                pedYdd = cache.GetYdd(p.FileHash);
+                pedYft = cache.GetYft(p.FileHash);
+                pedYtd = cache.GetYtd(p.FileHash);
+                pedFromCombined = pedYdd != null;
+                bool direct = pedYdd != null && pedYdd.Drawables != null && pedYdd.Drawables.Any(d => d != null);
+                if (!direct)
+                {
+                    ped = new Ped();
+                    try { ped.Init(p.FileHash, cache); ped.LoadDefaultComponents(cache); } catch { }
+                    pedYdd = ped.Ydd;
+                    pedYft = ped.Yft;
+                    pedYtd = ped.Ytd;
+
+                    // All component variants, not only the ones selected as default by the ped definition.
+                    Dictionary<MetaHash, RpfFileEntry> dd;
+                    if (cache.PedDrawableDicts != null && cache.PedDrawableDicts.TryGetValue(p.FileHash, out dd))
+                    {
+                        var all = new List<DrawableBase>();
+                        foreach (var e in dd.Values)
+                        {
+                            try
+                            {
+                                var yddFile = cache.GetFileUncached<YddFile>(e);
+                                if (yddFile != null && yddFile.Drawables != null)
+                                    foreach (var d in yddFile.Drawables) if (d != null) all.Add(d);
+                            }
+                            catch { }
+                        }
+                        if (all.Count > 0)
+                        {
+                            var texByName = new Dictionary<string, Texture>(StringComparer.OrdinalIgnoreCase);
+                            if (ped != null && ped.Drawables != null && ped.Textures != null)
+                                for (int i = 0; i < ped.Drawables.Length && i < ped.Textures.Length; i++)
+                                {
+                                    var nm = (ped.Drawables[i] as Drawable)?.Name;
+                                    if (!string.IsNullOrEmpty(nm) && ped.Textures[i] != null) texByName[nm] = ped.Textures[i];
+                                }
+                            pedSourceDrawables = all;
+                            pedTextures = all.Select(d =>
+                            {
+                                var nm = (d as Drawable)?.Name;
+                                Texture t;
+                                return !string.IsNullOrEmpty(nm) && texByName.TryGetValue(nm, out t) ? t : null;
+                            }).ToList();
+                        }
+                    }
+                }
+            }
+            if (pedSourceDrawables.Count > 0 && (p.Custom != null || p.PedYmt != null || ped != null)) { /* already built */ }
+            else if (pedCustomDrawables.Count > 0) pedSourceDrawables = pedCustomDrawables.ToList();
+            else if (ped != null && ped.Drawables != null && ped.Drawables.Any(d => d != null))
+            {
+                pedSourceDrawables = ped.Drawables.Where(d => d != null).Cast<DrawableBase>().ToList();
+                pedTextures = new List<Texture>();
+                for (int i = 0; i < ped.Drawables.Length; i++)
+                    if (ped.Drawables[i] != null) pedTextures.Add(i < ped.Textures.Length ? ped.Textures[i] : null);
+            }
+            else if (pedYdd != null && pedYdd.Drawables != null)
+                pedSourceDrawables = pedYdd.Drawables.Where(d => d != null).Cast<DrawableBase>().ToList();
+            else if (pedYft != null && pedYft.Fragment != null && pedYft.Fragment.Drawable != null)
+                pedSourceDrawables = new List<DrawableBase> { pedYft.Fragment.Drawable };
+            SortPedDrawables(true);
+            return pedNames;
+        }
+
+        // Sort ped components by name; only the first component of each kind is on by default.
+        void SortPedDrawables(bool resetEnabled)
+        {
+            if (pedSourceDrawables == null) pedSourceDrawables = new List<DrawableBase>();
+            var names = pedSourceDrawables.Select(d =>
+            {
+                var n = (d as Drawable)?.Name;
+                return !string.IsNullOrEmpty(n) ? n : "drawable";
+            }).ToList();
+            var order = Enumerable.Range(0, names.Count).OrderBy(i => names[i], StringComparer.OrdinalIgnoreCase).ToList();
+            var old = pedEnabled;
+            pedSourceDrawables = order.Select(i => pedSourceDrawables[i]).ToList();
+            if (pedTextures.Count == order.Count)
+                pedTextures = order.Select(i => pedTextures[i]).ToList();
+            pedNames = order.Select(i => names[i]).ToList();
+            pedEnabled = new bool[pedNames.Count];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < pedNames.Count; i++)
+            {
+                var key = pedNames[i].Split('_')[0];
+                if (resetEnabled || old == null || old.Length != pedEnabled.Length)
+                    pedEnabled[i] = seen.Add(key);
+                else
+                {
+                    pedEnabled[i] = old[order[i]];
+                    seen.Add(key);
+                }
+            }
+        }
+
+        List<string> GetPedNames()
+        {
+            return pedNames ?? new List<string>();
+        }
+
+        public bool[] PedEnabled { get { return pedEnabled; } }
+
+        public string GetPedYtdName(PropItem p)
+        {
+            if (pedYtd != null)
+            {
+                if (pedYtd.RpfFileEntry != null && !string.IsNullOrEmpty(pedYtd.RpfFileEntry.Name)) return pedYtd.RpfFileEntry.Name;
+                if (!string.IsNullOrEmpty(pedYtd.Name)) return pedYtd.Name;
+            }
+            if (p != null && p.PedYmt != null)
+            {
+                var f = Library.CustomYtd.Values.FirstOrDefault(x => x.Name.StartsWith(p.Name.ToLowerInvariant() + "^"));
+                if (f != null) return f.Name;
+            }
+            return p != null ? p.Name + ".ytd" : "";
+        }
+
+        public void GetPedStats(out long tris, out long verts, out int geoms, out string ytd)
+        {
+            tris = 0;
+            verts = 0;
+            geoms = 0;
+            if (pedDrawables == null) pedDrawables = new List<DrawableBase>();
+            for (int i = 0; i < pedDrawables.Count; i++)
+            {
+                if (pedDrawables[i] == null) continue;
+                if (pedEnabled != null && i < pedEnabled.Length && !pedEnabled[i]) continue;
+                try
+                {
+                    long t, v; int g;
+                    var lm = GetLodModels(pedDrawables[i]);
+                    CountModels(lm[lod], out t, out v, out g);
+                    tris += t;
+                    verts += v;
+                    geoms += g;
+                }
+                catch { }
+            }
+            ytd = "";
+            if (pedYtd != null)
+            {
+                if (pedYtd.RpfFileEntry != null) ytd = pedYtd.RpfFileEntry.Name;
+                if (string.IsNullOrEmpty(ytd)) ytd = pedYtd.Name;
+            }
+        }
+
+        public void SetPedEnabled(int index, bool value)
+        {
+            if (pedEnabled != null && index >= 0 && index < pedEnabled.Length)
+            {
+                pedEnabled[index] = value;
+                wireVerts = null;                 // rebuild the wireframe from the enabled components
+            }
+        }
+
+        List<DrawableBase> GetPedDrawables()
+        {
+            return pedSourceDrawables.ToList();
+        }
+
+        static DrawableModel[][] BuildPedLodModels(List<DrawableBase> list)
+        {
+            var parts = new List<DrawableModel>[4];
+            foreach (var d in list)
+            {
+                var lm = GetLodModels(d);
+                for (int i = 0; i < 4; i++)
+                    if (lm[i] != null && lm[i].Length > 0)
+                    {
+                        if (parts[i] == null) parts[i] = new List<DrawableModel>();
+                        parts[i].AddRange(lm[i]);
+                    }
+            }
+            var res = new DrawableModel[4][];
+            for (int i = 0; i < 4; i++) res[i] = parts[i] != null ? parts[i].ToArray() : null;
+            if (!res.Any(x => x != null && x.Length > 0))
+                res[0] = list.SelectMany(d => d.AllModels ?? new DrawableModel[0]).ToArray();
+            return res;
+        }
+
+        void RenderPedModel(PropItem p)
+        {
+            if (!ReferenceEquals(pedProp, p)) EnsurePed(p);
+            if (p.Custom == null && DateTime.UtcNow >= pedNextRequest)
+            {
+                if (pedYdd == null || !pedYdd.Loaded) pedYdd = cache.GetYdd(p.FileHash);
+                if (pedYft == null || !pedYft.Loaded) pedYft = cache.GetYft(p.FileHash);
+                if (pedYtd == null || !pedYtd.Loaded) pedYtd = cache.GetYtd(p.FileHash);
+                pedNextRequest = DateTime.UtcNow.AddSeconds(1.0);
+            }
+            if (pedFromCombined && p.Custom == null && p.PedYmt == null && pedYdd != null && pedYdd.Loaded && pedYdd.Drawables != null)
+            {
+                var all = pedYdd.Drawables.Where(d => d != null).Cast<DrawableBase>().ToList();
+                if (all.Count > pedSourceDrawables.Count)
+                {
+                    var texByName = new Dictionary<string, Texture>(StringComparer.OrdinalIgnoreCase);
+                    if (ped != null && ped.Drawables != null && ped.Textures != null)
+                        for (int i = 0; i < ped.Drawables.Length && i < ped.Textures.Length; i++)
+                        {
+                            var nm = (ped.Drawables[i] as Drawable)?.Name;
+                            if (!string.IsNullOrEmpty(nm) && ped.Textures[i] != null) texByName[nm] = ped.Textures[i];
+                        }
+                    for (int i = 0; i < pedSourceDrawables.Count && i < pedTextures.Count; i++)
+                    {
+                        var nm = (pedSourceDrawables[i] as Drawable)?.Name;
+                        if (!string.IsNullOrEmpty(nm) && pedTextures[i] != null) texByName[nm] = pedTextures[i];
+                    }
+                    pedSourceDrawables = all;
+                    pedTextures = all.Select(d =>
+                    {
+                        var nm = (d as Drawable)?.Name;
+                        Texture t;
+                        return !string.IsNullOrEmpty(nm) && texByName.TryGetValue(nm, out t) ? t : null;
+                    }).ToList();
+                    SortPedDrawables(false);
+                    pedListCount = -1;
+                }
+            }
+            var list = GetPedDrawables();
+            pedDrawables = list;
+            if (list.Count == 0)
+            {
+                StatusText = p.Custom != null ? "Could not load the custom ped" : "Loading ped...";
+                return;
+            }
+            if (list.Count != (pedNames != null ? pedNames.Count : 0))
+            {
+                pedSourceDrawables = list.ToList();
+                SortPedDrawables(false);
+            }
+            if (pedListCount != list.Count)
+            {
+                pedListCount = list.Count;
+                lodModels = BuildPedLodModels(list);
+                lod = 0;
+                lodDefault = 0;
+                lodDirty = true;
+            }
+            if (lodCycleRequested)
+            {
+                lodCycleRequested = false;
+                for (int k = 1; k <= 4; k++)
+                {
+                    int j = (lod + k) % 4;
+                    if (HasLod(j)) { lod = j; break; }
+                }
+                lodDirty = true;
+            }
+            if (lodDirty)
+            {
+                lodDirty = false;
+                renderer.SelectionModelDrawFlags.Clear();
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == lod || lodModels == null || lodModels[i] == null) continue;
+                    foreach (var m in lodModels[i]) if (m != null) renderer.SelectionModelDrawFlags[m] = false;
+                }
+                wireVerts = null;
+                int count = 0, pos = 0;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!HasLod(i)) continue;
+                    count++;
+                    if (i <= lod) pos = count;
+                }
+                CurrentLod = lod;
+                LodChanged = lod != lodDefault;
+                LodText = "LOD: " + LodNames[lod] + (count > 1 ? "  (" + pos + "/" + count + ")" : "");
+            }
+
+            if (!fitDone)
+            {
+                Vector3 bmin = new Vector3(float.MaxValue), bmax = new Vector3(float.MinValue);
+                foreach (var d in list)
+                {
+                    var c = d.BoundingCenter;
+                    float r = Math.Max(0.01f, d.BoundingSphereRadius);
+                    bmin = Vector3.Min(bmin, c - new Vector3(r));
+                    bmax = Vector3.Max(bmax, c + new Vector3(r));
+                }
+                pedMin = bmin; pedMax = bmax;
+                FitBox(bmin, bmax);
+                fitDone = true;
+            }
+            if (focusRequested) { focusRequested = false; if (pedMin.X <= pedMax.X) FitBox(pedMin, pedMax); }
+            if (viewRequested) { viewRequested = false; if (pedMin.X <= pedMax.X) FitBox(pedMin, pedMax, reqHeading, reqPitch); }
+
+            if (ShowWire && wireVerts == null)
+            {
+                var wmodels = new List<DrawableModel>();
+                for (int i = 0; i < pedDrawables.Count; i++)
+                {
+                    if (pedEnabled != null && i < pedEnabled.Length && !pedEnabled[i]) continue;
+                    var lm = GetLodModels(pedDrawables[i]);
+                    if (lm[lod] != null) wmodels.AddRange(lm[lod]);
+                }
+                wireVerts = BuildWire(wmodels.ToArray());
+            }
+
+            int shown = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (pedEnabled != null && i < pedEnabled.Length && !pedEnabled[i]) continue;
+                var extra = (pedYtd != null && pedYtd.TextureDict != null) ? pedYtd.TextureDict : null;
+                var diff = (i < pedTextures.Count) ? pedTextures[i] : null;
+                renderer.RenderDrawable(list[i], null, null, 0, extra, diff);
+                shown++;
+            }
+
+            curDrawable = null;
+            Stats = null;
+            StatusText = "Ped: " + p.Name + " (" + shown + "/" + list.Count + " drawables)";
+        }
+
         void RenderProp()
         {
             var p = pending;
@@ -801,6 +1191,19 @@ namespace PropViewer
                 ydd = null;
                 yddNames = null;
                 yddEnabled = null;
+                pedProp = null;
+                ped = null;
+                pedYdd = null;
+                pedYft = null;
+                pedYtd = null;
+                pedNames = null;
+                pedEnabled = null;
+                pedListCount = -1;
+                pedDrawables = new List<DrawableBase>();
+                pedCustomDrawables = new List<DrawableBase>();
+                pedSourceDrawables = new List<DrawableBase>();
+                pedTextures = new List<Texture>();
+                pedFromCombined = false;
                 requestStart = DateTime.UtcNow;
                 nextRequest = DateTime.MinValue;
             }
@@ -821,6 +1224,11 @@ namespace PropViewer
             if (active.HiddenKind == HiddenKind.Ydd)
             {
                 RenderYdd(active);
+                return;
+            }
+            if (active.HiddenKind == HiddenKind.Ped)
+            {
+                RenderPedModel(active);
                 return;
             }
 

@@ -30,6 +30,7 @@ namespace PropViewer
             new FilterDef { id = "show_lod",      kind = "prop",     label = "LOD",           pattern = "*_lod;*_lod_*;*_slod*", defaultOn = false, noButton = true },
             new FilterDef { id = "show_mlo",      kind = "special",  label = "MLO",           pattern = "",              defaultOn = false },
             new FilterDef { id = "show_ydd",      kind = "special",  label = "YDD",           pattern = "",              defaultOn = false },
+            new FilterDef { id = "show_peds",     kind = "special",  label = "Peds",           pattern = "",              defaultOn = false },
             new FilterDef { id = "show_models",   kind = "special",  label = "Models",        pattern = "",              defaultOn = false },
             new FilterDef { id = "show_hash",     kind = "prop",     label = "Unresolved",    pattern = "0x*",           defaultOn = false },
         };

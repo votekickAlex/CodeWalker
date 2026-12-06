@@ -55,12 +55,13 @@ namespace PropViewer
             };
             close.Click += (s, e) => Close();
 
+            var st = states as bool[] ?? (states != null ? new List<bool>(states).ToArray() : null);
             filling = true;
             int i = 0;
             foreach (var name in names)
             {
                 list.Items.Add(name ?? ("item " + (i + 1)));
-                list.SetItemChecked(i, false);            // everything starts hidden
+                list.SetItemChecked(i, st != null && i < st.Length && st[i]);   // null states = all unchecked
                 i++;
             }
             filling = false;

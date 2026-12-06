@@ -393,6 +393,7 @@ namespace PropViewer
                 if (def.kind == "special")
                     tips.SetToolTip(cb, def.id == "show_mlo" ? "Show MLO interior definitions" :
                                         def.id == "show_ydd" ? "Show drawable dictionaries (ydd)" :
+                                        def.id == "show_peds" ? "Show ped models (game and custom)" :
                                                                "Show archetypes without a model");
                 else if (def.kind == "normal")
                     tips.SetToolTip(cb, "Show normal ytyp props (turn off to inspect LOD / YDD / MLO separately)");
@@ -671,7 +672,7 @@ namespace PropViewer
             {
                 var p = lb.Items[i] as PropItem;
                 var text = lb.Items[i].ToString();
-                if (p != null && p.HiddenKind != HiddenKind.None && !string.IsNullOrEmpty(p.HiddenReason))
+                if (p != null && p.HiddenKind != HiddenKind.None && p.HiddenKind != HiddenKind.Ped && p.HiddenKind != HiddenKind.Ydd && p.HiddenKind != HiddenKind.Mlo && !string.IsNullOrEmpty(p.HiddenReason))
                     text += "\nHidden: " + p.HiddenReason;
                 tips.SetToolTip(lb, text);
             }
@@ -990,6 +991,20 @@ namespace PropViewer
                         stats.SetValue(9, st.Verts[lodNow].ToString("N0", CultureInfo.InvariantCulture));
                         stats.SetValue(10, st.Geoms[lodNow].ToString(CultureInfo.InvariantCulture));
                     }
+                    var sel = propList.SelectedItem as PropItem;
+                    if (sel != null && sel.HiddenKind == HiddenKind.Ped)
+                    {
+                        if (setsBtn != null && !setsBtn.Enabled && preview.PedEnabled != null && preview.PedEnabled.Length > 0)
+                            setsBtn.Enabled = true;
+                        long t, v; int g; string ytd;
+                        preview.GetPedStats(out t, out v, out g, out ytd);
+                        var ci = CultureInfo.InvariantCulture;
+                        stats.SetValue(4, string.IsNullOrEmpty(ytd) ? "-" : ytd);
+                        stats.SetValue(7, preview.PedEnabled != null ? preview.PedEnabled.Count(x => x).ToString(ci) : "-");
+                        stats.SetValue(8, t.ToString("N0", ci));
+                        stats.SetValue(9, v.ToString("N0", ci));
+                        stats.SetValue(10, g.ToString(ci));
+                    }
                     lodBtn.Text = preview.LodText;
                     colourBtn.Text = preview.ColourText;
                     colourBtn.BackColor = preview.ColourMode != 0 ? ColBtnOn : ColBtn;     // not the default: highlighted
@@ -1078,6 +1093,17 @@ namespace PropViewer
                 if (enabled != null)
                     for (int i = 0; i < enabled.Length; i++) enabled[i] = false;   // all models start hidden
                 setsForm = new SetsForm("YDD models - " + p.Name, names, null, (i, on) => preview.SetYddEnabled(i, on));
+            }
+            else if (p.HiddenKind == HiddenKind.Ped && preview != null)
+            {
+                var names = preview.EnsurePed(p, true);
+                if (names == null || names.Count == 0)
+                {
+                    MessageBox.Show(this, "No drawables found for this ped.", "Sets", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                setsForm = new SetsForm("Ped components - " + p.Name, names, preview.PedEnabled,
+                                        (i, on) => preview.SetPedEnabled(i, on));
             }
             else
             {
@@ -1427,6 +1453,7 @@ namespace PropViewer
             bool hidden = p.HiddenKind != HiddenKind.None;
             bool mlo = hidden && p.HiddenKind == HiddenKind.Mlo && p.Arch is MloArchetype;
             bool ydd = hidden && p.HiddenKind == HiddenKind.Ydd;
+            bool pedModel = hidden && p.HiddenKind == HiddenKind.Ped;
             List<string> yddNames = null;
             bool hasSets = false;
             if (mlo)
@@ -1439,6 +1466,10 @@ namespace PropViewer
                 yddNames = preview.EnsureYdd(p);
                 hasSets = yddNames != null && yddNames.Count > 1;
             }
+            else if (pedModel && preview != null)
+            {
+                hasSets = false;   // the render thread loads the ped; Sets is enabled later if there are drawables
+            }
             SetButtonsEnabled(true);                     // Copy name / ytyp / ytd work for any archetype
             if (setsBtn != null) setsBtn.Enabled = hasSets;
             if (hidden)
@@ -1446,7 +1477,7 @@ namespace PropViewer
                 extractBtn.Enabled = false;              // no single model file to export
                 if (lodBtn != null) lodBtn.Enabled = false;
             }
-            if (hidden && !mlo && !ydd)
+            if (hidden && !mlo && !ydd && !pedModel)
             {
                 placeholder.Text = "No model to preview: " + (p.HiddenReason ?? "hidden archetype");
                 placeholder.Visible = true;
@@ -1461,34 +1492,60 @@ namespace PropViewer
             }
             statsShown = null;
             lodShown = -1;
-            var values = BuildStats(p);
-            if (hidden)
+            stats.SetCaptions(pedModel ? PedStatCaptions : StatCaptions);
+            if (pedModel)
             {
-                values[1] = p.HiddenReason ?? "hidden";
-                values[4] = "-";
-                values[5] = "-";
-                values[6] = "-";
-                values[7] = "-";
-                values[8] = "-";
-                values[9] = "-";
-                values[10] = "-";
+                var v = new string[PedStatCaptions.Length];
+                long tris = 0, verts = 0;
+                int geoms = 0;
+                string ytd = "";
+                if (preview != null) preview.GetPedStats(out tris, out verts, out geoms, out ytd);
+                var ci = CultureInfo.InvariantCulture;
+                v[0] = p.Name;
+                v[1] = "ped model";
+                v[2] = "peds.ymt";                       // peds are not in a ytyp, they come from peds.ymt
+                v[3] = p.Source ?? "-";
+                v[4] = string.IsNullOrEmpty(ytd) ? "-" : ytd;
+                v[5] = "-";
+                v[6] = "-";
+                v[7] = (preview != null && preview.PedEnabled != null) ? preview.PedEnabled.Count(x => x).ToString(ci) : "-";
+                v[8] = tris.ToString("N0", ci);
+                v[9] = verts.ToString("N0", ci);
+                v[10] = geoms.ToString("N0", ci);
+                v[11] = p.PedInit != null && !string.IsNullOrEmpty(p.PedInit.Pedtype) ? p.PedInit.Pedtype : "-";
+                stats.SetValues(v);
             }
-            if (mlo)
+            else
             {
-                var ma = (MloArchetype)p.Arch;
-                values[1] = "MLO interior";
-                values[8] = "entities: " + (ma.entities != null ? ma.entities.Length : 0);
-                values[9] = "rooms: " + (ma.rooms != null ? ma.rooms.Length : 0);
-                values[10] = "portals: " + (ma.portals != null ? ma.portals.Length : 0);
+                var values = BuildStats(p);
+                if (hidden)
+                {
+                    values[1] = p.HiddenReason ?? "hidden";
+                    values[4] = "-";
+                    values[5] = "-";
+                    values[6] = "-";
+                    values[7] = "-";
+                    values[8] = "-";
+                    values[9] = "-";
+                    values[10] = "-";
+                }
+                if (mlo)
+                {
+                    var ma = (MloArchetype)p.Arch;
+                    values[1] = "MLO interior";
+                    values[8] = "entities: " + (ma.entities != null ? ma.entities.Length : 0);
+                    values[9] = "rooms: " + (ma.rooms != null ? ma.rooms.Length : 0);
+                    values[10] = "portals: " + (ma.portals != null ? ma.portals.Length : 0);
+                }
+                if (ydd)
+                {
+                    values[1] = "YDD dictionary";
+                    values[8] = "models: " + (yddNames != null ? yddNames.Count : 0);
+                    values[9] = "-";
+                    values[10] = "-";
+                }
+                stats.SetValues(values);
             }
-            if (ydd)
-            {
-                values[1] = "YDD dictionary";
-                values[8] = "models: " + (yddNames != null ? yddNames.Count : 0);
-                values[9] = "-";
-                values[10] = "-";
-            }
-            stats.SetValues(values);
 
             // a result of the all-categories search: highlight its category on the left
             var sel = catList.SelectedItem as Category;
@@ -1512,6 +1569,13 @@ namespace PropViewer
             "Name", "Type", "ytyp", "Source",
             "Texture dictionary (ytd)", "Size X x Y x Z (m)", "Bounds radius (m)", "File size",
             "Triangles (shown LOD)", "Vertices (shown LOD)", "Geometries (shown LOD)", "Archetype flags"
+        };
+
+        static readonly string[] PedStatCaptions =
+        {
+            "Name", "Type", "ytyp", "Source",
+            "Texture dictionary (ytd)", "Size X x Y x Z (m)", "Bounds radius (m)", "Components",
+            "Triangles (shown LOD)", "Vertices (shown LOD)", "Geometries (shown LOD)", "Ped type"
         };
 
         static readonly string[] LodShort = { "H", "M", "L", "VL" };
@@ -1612,8 +1676,8 @@ namespace PropViewer
         {
             var p = propList.SelectedItem as PropItem;
             if (p == null) return;
-            var n = TxdName(p);
-            if (n == null)
+            var n = p.HiddenKind == HiddenKind.Ped && preview != null ? preview.GetPedYtdName(p) : TxdName(p);
+            if (string.IsNullOrEmpty(n))
             {
                 statusLabel.Text = "This prop has no texture dictionary (ytd) set in its archetype.";
                 return;
@@ -1626,7 +1690,8 @@ namespace PropViewer
         {
             var p = propList.SelectedItem as PropItem;
             if (p == null) return;
-            try { Clipboard.SetText(p.Ytyp); }
+            var text = p.HiddenKind == HiddenKind.Ped ? "peds.ymt" : p.Ytyp;
+            try { Clipboard.SetText(text); }
             catch { }
         }
 

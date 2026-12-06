@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
-$version = '2.0.2'
+$version = '2.0.3'
 $proj = Join-Path $root 'PropViewer\PropViewer.csproj'
 $artifacts = Join-Path $PSScriptRoot 'artifacts'
 

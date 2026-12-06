@@ -45,6 +45,7 @@ namespace PropViewer
         None,
         Mlo,        // interior definition
         Ydd,        // drawable dictionary
+        Ped,        // ped model
         NoModel     // uninitialized / assetless / missing model file
     }
 
@@ -64,11 +65,14 @@ namespace PropViewer
         public string Source;        // "game" or the custom source
         public HiddenKind HiddenKind;
         public string HiddenReason;  // why this archetype is normally hidden
+        public CPedModelInfo__InitData PedInit;   // vanilla ped data
+        public CustomFile PedYft;                // custom ped files (ydd comes in Custom)
+        public CustomFile PedYmt;                // custom peds.ymt
 
         public override string ToString()
         {
             var t = Fragment ? Name + "   [yft]" : Name;
-            if (HiddenKind != HiddenKind.None) t += "   [hidden]";
+            if (HiddenKind != HiddenKind.None && HiddenKind != HiddenKind.Ped && HiddenKind != HiddenKind.Ydd && HiddenKind != HiddenKind.Mlo) t += "   [hidden]";
             if (ShowYtyp) t += "      in " + Ytyp;
             return Favorites.IsProp(this) ? "\u2605 " + t : t;
         }
@@ -232,6 +236,29 @@ namespace PropViewer
                 byName[cat.Name] = cat;
             }
 
+            if (cache.PedsInitDict != null && cache.PedsInitDict.Count > 0)
+            {
+                var peds = new Category { Name = "Peds", Archive = "" };
+                foreach (var kvp in cache.PedsInitDict)
+                {
+                    var name = !string.IsNullOrEmpty(kvp.Value?.Name) ? kvp.Value.Name :
+                               (JenkIndex.TryGetString(kvp.Key.Hash) ?? "0x" + kvp.Key.Hex);
+                    peds.Props.Add(new PropItem
+                    {
+                        Name = name,
+                        Ytyp = "Peds",
+                        FileHash = kvp.Key.Hash,
+                        Mask = Filters.PropMask(name.ToLowerInvariant()),
+                        Source = "game",
+                        HiddenKind = HiddenKind.Ped,
+                        HiddenReason = "ped model",
+                        PedInit = kvp.Value
+                    });
+                }
+                peds.Props = peds.Props.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                byName[peds.Name] = peds;
+            }
+
             return byName.Values.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
@@ -241,7 +268,7 @@ namespace PropViewer
 
         static bool Wanted(string nameLower)
         {
-            return nameLower.EndsWith(".ytyp") || nameLower.EndsWith(".ydr") || nameLower.EndsWith(".yft") || nameLower.EndsWith(".ytd") || nameLower.EndsWith(".ydd");
+            return nameLower.EndsWith(".ytyp") || nameLower.EndsWith(".ydr") || nameLower.EndsWith(".yft") || nameLower.EndsWith(".ytd") || nameLower.EndsWith(".ydd") || nameLower.EndsWith(".ymt") || nameLower.EndsWith(".meta");
         }
 
         static string NoExt(string name)
@@ -398,6 +425,48 @@ namespace PropViewer
 
             var used = new HashSet<CustomFile>();
             var res = new List<Category>();
+
+            // Custom peds: any peds.ymt found by the custom-content scan.
+            var customPedProps = new List<PropItem>();
+            foreach (var f in files)
+            {
+                if (!f.Name.EndsWith(".ymt") && !f.Name.EndsWith(".meta")) continue;
+                PedsFile pf = null;
+                try { pf = RpfFile.GetFile<PedsFile>(null, f.Read()); } catch { }
+                if (pf?.InitDataList?.InitDatas == null) continue;
+                foreach (var init in pf.InitDataList.InitDatas)
+                {
+                    if (init == null || string.IsNullOrEmpty(init.Name)) continue;
+                    uint h = JenkHash.GenHash(init.Name.ToLowerInvariant());
+                    CustomFile cydd, cyft, cytd;
+                    if (!ydd.TryGetValue(h, out cydd)) ydd.TryGetValue(init.PropsName != null ? JenkHash.GenHash(init.PropsName.ToLowerInvariant()) : 0, out cydd);
+                    if (!yft.TryGetValue(h, out cyft)) yft.TryGetValue(init.PropsName != null ? JenkHash.GenHash(init.PropsName.ToLowerInvariant()) : 0, out cyft);
+                    if (!ytd.TryGetValue(h, out cytd)) ytd.TryGetValue(init.PropsName != null ? JenkHash.GenHash(init.PropsName.ToLowerInvariant()) : 0, out cytd);
+                    if (cydd != null) used.Add(cydd);
+                    if (cyft != null) used.Add(cyft);
+                    if (cytd != null) used.Add(cytd);
+                    customPedProps.Add(new PropItem
+                    {
+                        Name = init.Name,
+                        Ytyp = "Peds",
+                        FileHash = h,
+                        Mask = Filters.PropMask(init.Name.ToLowerInvariant()),
+                        Source = "custom: " + f.Source,
+                        HiddenKind = HiddenKind.Ped,
+                        HiddenReason = "ped model",
+                        PedInit = init,
+                        Custom = cydd,
+                        PedYft = cyft,
+                        Txd = cytd,
+                        PedYmt = f
+                    });
+                }
+            }
+            if (customPedProps.Count > 0)
+            {
+                customPedProps = customPedProps.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                res.Add(new Category { Name = "Peds", Archive = "", Custom = true, Props = customPedProps });
+            }
 
             foreach (var yf in ytyps)
             {
@@ -562,7 +631,7 @@ namespace PropViewer
                 var f = Filters.Find(id);
                 return f != null && IsOn(on, f);
             }
-            bool showMlo = Show("show_mlo"), showYdd = Show("show_ydd"), showModels = Show("show_models");
+            bool showMlo = Show("show_mlo"), showYdd = Show("show_ydd"), showPeds = Show("show_peds"), showModels = Show("show_models");
             bool showMap = Show("show_map"), showHash = Show("show_hash");
             int lodBit = 1 << Filters.Find("show_lod").bit;
             int hashBit = 1 << Filters.Find("show_hash").bit;
@@ -579,6 +648,7 @@ namespace PropViewer
                     {
                         case HiddenKind.Mlo: return showMlo;
                         case HiddenKind.Ydd: return showYdd;
+                        case HiddenKind.Ped: return showPeds;
                         case HiddenKind.NoModel: return showModels;
                     }
                     bool lod = (p.Mask & lodBit) != 0;
