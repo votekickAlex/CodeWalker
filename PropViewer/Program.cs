@@ -17,6 +17,8 @@ namespace PropViewer
         public bool exportTextures = true;       // export dialog: with textures
         public bool exportSubfolder = true;      // export dialog: own folder per prop
         public bool exportOpen = false;          // export dialog: open the folder afterwards
+
+        public bool exportRaw = false;           // export dialog: original game file instead of xml
         // [RENDER] settings of the render (P)
         public string renderAspect = "1:1";
         public int renderCustomW = 16;

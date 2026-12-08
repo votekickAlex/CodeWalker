@@ -38,6 +38,16 @@ namespace PropViewer
         readonly Entity camEntity = new Entity();
         readonly Stopwatch frameTimer = new Stopwatch();
 
+        // Free camera (Blender fly mode): the keys come from MainForm, the movement is applied on the render thread.
+        volatile bool flyMode;
+        volatile bool flyFwd, flyBack, flyLeft, flyRight, flyUp, flyDown;
+        volatile bool flyFast, flySlow;
+        volatile float flySpeed = 1.0f;
+        float flySavedDistance = 2.0f;
+        System.Drawing.Point flyExitCursor;
+        bool flyCursorHidden;
+        bool flySkipMove;
+
         volatile bool formOpen;
         volatile bool sceneReady;
         bool rendererStarted;
@@ -279,6 +289,7 @@ namespace PropViewer
 
         public void Shutdown()
         {
+            try { ExitFly(); } catch { }
             try { Close(); } catch { }
         }
 
@@ -319,12 +330,115 @@ namespace PropViewer
         public void Zoom(int delta)
         {
             if (delta == 0 || !sceneReady || captureJob != null) return;
+            if (flyMode)
+            {
+                // In free camera mode the wheel sets the movement speed instead of zooming.
+                float v = delta > 0 ? 1.25f : 0.8f;
+                flySpeed = Math.Min(16.0f, Math.Max(0.05f, flySpeed * v));
+                StatusText = "Free camera speed: " + flySpeed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                return;
+            }
             if (ortho)
             {
                 float v = delta < 0 ? 1.1f : 1.0f / 1.1f;
                 orthoSize = Math.Min(5000.0f, Math.Max(0.001f, orthoSize * v));
             }
             else camera.MouseZoom(delta);
+        }
+
+        // ---------- free camera (Shift + ` in MainForm) ----------
+
+        public bool FlyMode { get { return flyMode; } }
+
+        public void SetFlyInput(bool fwd, bool back, bool left, bool right, bool up, bool down, bool fast, bool slow)
+        {
+            flyFwd = fwd; flyBack = back; flyLeft = left; flyRight = right; flyUp = up; flyDown = down;
+            flyFast = fast; flySlow = slow;
+        }
+
+        public void ToggleFly()
+        {
+            if (flyMode) ExitFly();
+            else EnterFly();
+        }
+
+        public void EnterFly()
+        {
+            if (!sceneReady || captureJob != null || flyMode) return;
+            flyMode = true;
+            SetFlyInput(false, false, false, false, false, false, false, false);
+            flySpeed = 1.0f;
+            ExitOrtho();
+
+            // Free camera: put the camera at the pivot and make the orbit distance ~0, so turning
+            // the view changes the look direction instead of orbiting around the model, and moving
+            // the pivot flies the camera itself where it is looking.
+            flySavedDistance = Math.Max(0.05f, camera.CurrentDistance);
+            camEntity.Position = camera.Position;
+            camera.TargetDistance = 0.0001f;
+            camera.CurrentDistance = 0.0001f;
+            camera.UpdateProj = true;
+
+            flyExitCursor = Cursor.Position;
+            try { if (!flyCursorHidden) { Cursor.Hide(); flyCursorHidden = true; } } catch { }
+            var centre = new System.Drawing.Point(ClientSize.Width / 2, ClientSize.Height / 2);
+            try { Cursor.Position = PointToScreen(centre); } catch { }
+            mouseX = centre.X;
+            mouseY = centre.Y;
+            flySkipMove = true;                       // ignore the synthetic move from re-centring
+            StatusText = "Free camera: WASD/QE move, mouse look, wheel speed, Shift fast, Ctrl slow, LMB keep view, Esc reset";
+        }
+
+        public void ExitFly(bool keepCamera = false)
+        {
+            if (!flyMode) return;
+            flyMode = false;
+            SetFlyInput(false, false, false, false, false, false, false, false);
+
+            if (keepCamera)
+            {
+                // Left click: stay exactly where the camera is. Move the orbit pivot to the point
+                // ahead and restore a usable distance, so zoom/orbit work from here normally.
+                Vector3 rdir = Vector3.Normalize(-camera.ViewDirection);
+                Vector3 pos = camera.Position;
+                float d = Math.Max(0.5f, flySavedDistance);
+                camEntity.Position = pos - rdir * d;
+                camera.TargetDistance = d;
+                camera.CurrentDistance = d;
+                camera.UpdateProj = true;
+                fitDone = true;                     // do not frame the model on the next frame
+                focusRequested = false;
+                viewRequested = false;
+            }
+            else
+            {
+                camera.TargetDistance = flySavedDistance;
+                camera.CurrentDistance = flySavedDistance;
+                camera.UpdateProj = true;
+                ResetView();                        // frame the selected prop again on the way out
+            }
+            try { Cursor.Position = flyExitCursor; } catch { }
+            try { if (flyCursorHidden) { Cursor.Show(); flyCursorHidden = false; } } catch { }
+        }
+
+        void ApplyFly(float elapsed)
+        {
+            if (!sceneReady || camEntity == null) return;
+            float f = (flyFwd ? 1.0f : 0.0f) - (flyBack ? 1.0f : 0.0f);
+            float r = (flyRight ? 1.0f : 0.0f) - (flyLeft ? 1.0f : 0.0f);
+            float u = (flyUp ? 1.0f : 0.0f) - (flyDown ? 1.0f : 0.0f);
+            if (f == 0.0f && r == 0.0f && u == 0.0f) return;
+
+            Vector3 x, y, z;
+            if (!TryGetViewBasis(out x, out y, out z)) return;   // x = right, y = up, z = towards the viewer
+
+            float len = (float)Math.Sqrt(f * f + r * r + u * u);
+            f /= len; r /= len; u /= len;
+            // Scale the step with the distance we came from, so it works on props and whole interiors alike.
+            float scale = Math.Max(0.05f, flySavedDistance);
+            float speed = flySpeed * scale * (flyFast ? 4.0f : 1.0f) * (flySlow ? 0.25f : 1.0f);
+            float d = speed * Math.Min(elapsed, 0.1f);
+            camEntity.Position += ((z * -f) + (x * r) + (y * u)) * d;
         }
 
         // ---------- DXForm ----------
@@ -399,6 +513,7 @@ namespace PropViewer
                 renderer.shaders.RenderMode = cm == 0 ? WorldRenderMode.Default : WorldRenderMode.VertexColour;
                 if (cm > 0) renderer.shaders.RenderVertexColourIndex = cm;
 
+                if (flyMode) ApplyFly(elapsed);
                 renderer.Update(elapsed, mouseX, mouseY);
                 ApplyOrtho();
 
@@ -408,6 +523,7 @@ namespace PropViewer
                 renderer.RenderSkyAndClouds();
 
                 RenderProp();
+                if (flyMode) StatusText += "   [FREE CAMERA: WASD/QE, wheel speed, LMB keep view, Esc reset]";
 
                 renderer.RenderQueued();
 
@@ -1572,6 +1688,7 @@ namespace PropViewer
         // Frames an arbitrary bounding box (a whole MLO has many separate entities).
         void FitBox(Vector3 bmin, Vector3 bmax, float headingOverride = float.NaN, float pitchOverride = float.NaN)
         {
+            if (flyMode) return;        // free camera: never snap back to the model while flying
             Vector3 center = (bmin + bmax) * 0.5f;
             Vector3 size = bmax - bmin;
             boundsVerts = BuildBox(bmin, bmax);
@@ -1896,10 +2013,20 @@ namespace PropViewer
         void OnMouseDown(object sender, MouseEventArgs e)
         {
             if (captureJob != null) return;
-            if (e.Button == MouseButtons.Left) lButton = true;
-            if (e.Button == MouseButtons.Right) rButton = true;
             mouseX = e.X;
             mouseY = e.Y;
+            if (flyMode)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    // Click to leave the free camera and keep the exact viewpoint.
+                    try { flyExitCursor = PointToScreen(new System.Drawing.Point(e.X, e.Y)); } catch { }
+                    ExitFly(true);
+                }
+                return;
+            }
+            if (e.Button == MouseButtons.Left) lButton = true;
+            if (e.Button == MouseButtons.Right) rButton = true;
         }
 
         void OnMouseUp(object sender, MouseEventArgs e)
@@ -1913,6 +2040,22 @@ namespace PropViewer
             if (captureJob != null) return;
             int dx = e.X - mouseX;
             int dy = e.Y - mouseY;
+
+            if (flyMode)
+            {
+                // Look around with the mouse; keep it centred so there is no edge to hit.
+                if (flySkipMove) flySkipMove = false;
+                else if (dx != 0 || dy != 0)
+                {
+                    ExitOrtho();
+                    camera.MouseRotate(dx, dy);
+                }
+                var centre = new System.Drawing.Point(ClientSize.Width / 2, ClientSize.Height / 2);
+                try { Cursor.Position = PointToScreen(centre); } catch { }
+                mouseX = centre.X;
+                mouseY = centre.Y;
+                return;
+            }
 
             if (sceneReady)
             {

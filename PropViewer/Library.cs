@@ -73,7 +73,7 @@ namespace PropViewer
         {
             var t = Fragment ? Name + "   [yft]" : Name;
             if (HiddenKind != HiddenKind.None && HiddenKind != HiddenKind.Ped && HiddenKind != HiddenKind.Ydd && HiddenKind != HiddenKind.Mlo) t += "   [hidden]";
-            if (ShowYtyp) t += "      in " + Ytyp;
+            if (ShowYtyp && !string.IsNullOrEmpty(Ytyp)) t += "   [" + Ytyp + "]";
             return Favorites.IsProp(this) ? "\u2605 " + t : t;
         }
     }

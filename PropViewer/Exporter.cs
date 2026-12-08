@@ -12,11 +12,12 @@ namespace PropViewer
     {
         public string Folder;
         public string XmlPath;
+        public string MainPath;     // the file that was written: the xml or the original model file
         public int Textures;
         public List<string> Missing = new List<string>();
     }
 
-    /// <summary>Exports a prop as xml (ydr / yft) and, when asked, every texture it uses as .dds next to it.</summary>
+    /// <summary>Exports a prop as xml or as its original game file; textures are always written as .dds.</summary>
     internal static class Exporter
     {
         static string Safe(string name)
@@ -25,64 +26,189 @@ namespace PropViewer
             return name;
         }
 
-        public static ExportResult Export(GameFileCache cache, PropItem p, string baseFolder, bool withTextures, bool subfolder)
+        // Finds the one model file of a prop (ydr / yft / ydd), from the game archives or custom content.
+        static bool TryGetModelFile(GameFileCache cache, PropItem p, out string fileName, out byte[] data,
+                                    out CustomFile custom, out RpfFileEntry entry, out string error)
         {
-            string xml;
-            string fileName;
-            var drawables = new List<DrawableBase>();
+            fileName = null; data = null; custom = null; entry = null; error = null;
+            bool yddKind = p.HiddenKind == HiddenKind.Ydd;
 
             if (p.Custom != null)
             {
-                // custom content: loose file or entry of an extra .rpf
-                fileName = p.Custom.Name;
-                if (!p.Fragment)
+                custom = p.Custom;
+                fileName = custom.Name;
+                data = custom.Read();
+            }
+            else if (yddKind)
+            {
+                uint key = (p.Arch != null && p.Arch.DrawableDict.Hash != 0) ? p.Arch.DrawableDict.Hash : p.FileHash;
+                if (key == 0 || !Library.CustomYdd.TryGetValue(key, out custom))
                 {
-                    var ydr = p.Custom.Load<YdrFile>(165);
-                    if (ydr == null || ydr.Drawable == null) throw new Exception("Could not read the drawable.");
-                    xml = YdrXml.GetXml(ydr, "");
-                    drawables.Add(ydr.Drawable);
+                    custom = null;
+                    uint nameHash = p.Arch != null ? p.Arch._BaseArchetypeDef.name.Hash : 0;
+                    if (nameHash != 0) Library.CustomYdd.TryGetValue(nameHash, out custom);
                 }
-                else
+                if (custom != null)
                 {
-                    var yft = p.Custom.Load<YftFile>(162);
-                    if (yft == null || yft.Fragment == null) throw new Exception("Could not read the fragment.");
-                    xml = YftXml.GetXml(yft, "");
-                    drawables.Add(yft.Fragment.Drawable);
+                    fileName = custom.Name;
+                    data = custom.Read();
+                }
+                else if (!cache.YddDict.TryGetValue(key, out entry))
+                {
+                    error = "The ydd file was not found in the archives.";
+                    return false;
                 }
             }
             else
             {
-                RpfFileEntry entry;
                 var dict = p.Fragment ? cache.YftDict : cache.YdrDict;
-                if (!dict.TryGetValue(p.FileHash, out entry)) throw new Exception("The model file was not found in the archives.");
+                if (!dict.TryGetValue(p.FileHash, out entry))
+                {
+                    error = "The model file was not found in the archives.";
+                    return false;
+                }
+            }
+
+            if (entry != null)
+            {
                 fileName = entry.Name;
+                data = entry.File.ExtractFile(entry);
+            }
+            if (data == null)
+            {
+                error = "Could not extract the file.";
+                return false;
+            }
+            return true;
+        }
 
-                byte[] data = entry.File.ExtractFile(entry);
-                if (data == null) throw new Exception("Could not extract the file.");
+        static T ParseFile<T>(byte[] data, CustomFile custom, RpfFileEntry entry, uint version) where T : GameFile, PackedFile, new()
+        {
+            try
+            {
+                if (custom != null && custom.Entry == null)
+                {
+                    var f = new T();
+                    RpfFile.LoadResourceFile(f, data, version);
+                    return f;
+                }
+                return RpfFile.GetFile<T>(custom != null ? custom.Entry : entry, data);
+            }
+            catch { return null; }
+        }
 
-                if (!p.Fragment)
-                {
-                    var ydr = RpfFile.GetFile<YdrFile>(entry, data);
-                    if (ydr == null || ydr.Drawable == null) throw new Exception("Could not read the drawable.");
-                    xml = YdrXml.GetXml(ydr, "");
-                    drawables.Add(ydr.Drawable);
-                }
-                else
-                {
-                    var yft = RpfFile.GetFile<YftFile>(entry, data);
-                    if (yft == null || yft.Fragment == null) throw new Exception("Could not read the fragment.");
-                    xml = YftXml.GetXml(yft, "");
-                    drawables.Add(yft.Fragment.Drawable);
-                }
+        static void CollectDrawables(PropItem p, byte[] data, CustomFile custom, RpfFileEntry entry, List<DrawableBase> drawables)
+        {
+            if (p.HiddenKind == HiddenKind.Ydd)
+            {
+                var ydd = ParseFile<YddFile>(data, custom, entry, 165);
+                if (ydd != null && ydd.Drawables != null)
+                    foreach (var d in ydd.Drawables) if (d != null) drawables.Add(d);
+            }
+            else if (!p.Fragment)
+            {
+                var ydr = ParseFile<YdrFile>(data, custom, entry, 165);
+                if (ydr != null && ydr.Drawable != null) drawables.Add(ydr.Drawable);
+            }
+            else
+            {
+                var yft = ParseFile<YftFile>(data, custom, entry, 162);
+                if (yft != null && yft.Fragment != null) drawables.Add(yft.Fragment.Drawable);
+            }
+        }
+
+        public static ExportResult Export(GameFileCache cache, PropItem p, string baseFolder, bool withTextures, bool subfolder)
+        {
+            string fileName, error;
+            byte[] data;
+            CustomFile custom;
+            RpfFileEntry entry;
+            if (!TryGetModelFile(cache, p, out fileName, out data, out custom, out entry, out error))
+                throw new Exception(error);
+
+            string xml;
+            if (p.HiddenKind == HiddenKind.Ydd)
+            {
+                var ydd = ParseFile<YddFile>(data, custom, entry, 165);
+                if (ydd == null || ydd.Drawables == null) throw new Exception("Could not read the drawable dictionary.");
+                xml = YddXml.GetXml(ydd, "");
+            }
+            else if (!p.Fragment)
+            {
+                var ydr = ParseFile<YdrFile>(data, custom, entry, 165);
+                if (ydr == null || ydr.Drawable == null) throw new Exception("Could not read the drawable.");
+                xml = YdrXml.GetXml(ydr, "");
+            }
+            else
+            {
+                var yft = ParseFile<YftFile>(data, custom, entry, 162);
+                if (yft == null || yft.Fragment == null) throw new Exception("Could not read the fragment.");
+                xml = YftXml.GetXml(yft, "");
             }
 
             string dir = subfolder ? Path.Combine(baseFolder, Safe(p.Name)) : baseFolder;
             Directory.CreateDirectory(dir);
 
             var res = new ExportResult { Folder = dir, XmlPath = Path.Combine(dir, Safe(fileName) + ".xml") };
+            res.MainPath = res.XmlPath;
             File.WriteAllText(res.XmlPath, xml, new UTF8Encoding(false));
 
-            if (withTextures) ExportTextures(cache, p, drawables, dir, res);
+            if (withTextures)
+            {
+                var drawables = new List<DrawableBase>();
+                CollectDrawables(p, data, custom, entry, drawables);
+                ExportTextures(cache, p, drawables, dir, res);
+            }
+            return res;
+        }
+
+        // Produces a standalone resource file (with the RSC7 header) from the bytes of a model in an archive.
+        static byte[] BuildResourceFile(PropItem p, byte[] data, CustomFile custom, RpfFileEntry entry)
+        {
+            GameFile file = null;
+            if (p.HiddenKind == HiddenKind.Ydd) file = ParseFile<YddFile>(data, custom, entry, 165);
+            else if (!p.Fragment) file = ParseFile<YdrFile>(data, custom, entry, 165);
+            else file = ParseFile<YftFile>(data, custom, entry, 162);
+            if (file == null) throw new Exception("Could not read the model file.");
+
+            try
+            {
+                var ydr = file as YdrFile; if (ydr != null) return ydr.Save();
+                var yft = file as YftFile; if (yft != null) return yft.Save();
+                var ydd = file as YddFile; if (ydd != null) return ydd.Save();
+            }
+            catch (Exception ex) { throw new Exception("Could not build the game file: " + ex.Message); }
+            return null;
+        }
+
+        // The same export, but the model is written as a valid game resource file instead of xml.
+        public static ExportResult ExportRaw(GameFileCache cache, PropItem p, string baseFolder, bool withTextures, bool subfolder)
+        {
+            string fileName, error;
+            byte[] data;
+            CustomFile custom;
+            RpfFileEntry entry;
+            if (!TryGetModelFile(cache, p, out fileName, out data, out custom, out entry, out error))
+                throw new Exception(error);
+
+            string dir = subfolder ? Path.Combine(baseFolder, Safe(p.Name)) : baseFolder;
+            Directory.CreateDirectory(dir);
+
+            // A loose custom file is already a standalone resource; data from an .rpf/archive needs
+            // the RSC7 header rebuilt, otherwise tools reject the file.
+            byte[] output = (custom != null && custom.Entry == null) ? data : BuildResourceFile(p, data, custom, entry);
+            if (output == null || output.Length == 0) throw new Exception("Could not create the game file.");
+
+            var res = new ExportResult { Folder = dir, XmlPath = Path.Combine(dir, Safe(fileName)) };
+            res.MainPath = res.XmlPath;
+            File.WriteAllBytes(res.MainPath, output);
+
+            if (withTextures)
+            {
+                var drawables = new List<DrawableBase>();
+                CollectDrawables(p, data, custom, entry, drawables);
+                ExportTextures(cache, p, drawables, dir, res);
+            }
             return res;
         }
 

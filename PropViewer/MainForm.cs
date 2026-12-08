@@ -106,6 +106,7 @@ namespace PropViewer
         public MainForm()
         {
             Text = "Prop Viewer " + Program.Version;
+            KeyPreview = true;              // free camera needs key up/down even when a list has the focus
             ClientSize = new Size(1500, 900);
             MinimumSize = new Size(1000, 620);
             StartPosition = FormStartPosition.CenterScreen;
@@ -119,6 +120,14 @@ namespace PropViewer
             ApplyMinimumSize();
 
             Application.AddMessageFilter(this);
+            // Leaving the app while the free camera is on would hide the cursor in other windows.
+            Deactivate += (s, e) =>
+            {
+                if (preview == null || !preview.FlyMode) return;
+                try { preview.ExitFly(); } catch { }
+                flyKeys.Clear();
+                SyncFlyInput();
+            };
             // back from another window (Alt+Tab): the arrow keys must work in the list of props again
             Activated += (s, e) => { try { BeginInvoke(new Action(RestoreListFocus)); } catch { } };
             Shown += (s, e) =>
@@ -529,7 +538,7 @@ namespace PropViewer
             tips.SetToolTip(allBox, "ON: search the typed name in all categories at once");
             tips.SetToolTip(copyBtn, "Copies the archetype name (Ctrl+C)");
             tips.SetToolTip(copyYtypBtn, "Copies the name of the ytyp (category) of the selected prop");
-            tips.SetToolTip(extractBtn, "Exports the selected prop as xml, with all its textures if you want (Ctrl+E)");
+            tips.SetToolTip(extractBtn, "Exports the selected prop (ydr/yft/ydd) as xml or as the original game file, with DDS textures if you want (Ctrl+E)");
             tips.SetToolTip(collisionBtn, "Shows the collision of the prop, if it has any inside its model (hotkey C)");
             tips.SetToolTip(skeletonBtn, "Shows the bones of the model, if it has a skeleton (hotkey S)");
             tips.SetToolTip(boundsBtn, "Shows the bounding box as black lines (hotkey B)");
@@ -1474,7 +1483,7 @@ namespace PropViewer
             if (setsBtn != null) setsBtn.Enabled = hasSets;
             if (hidden)
             {
-                extractBtn.Enabled = false;              // no single model file to export
+                extractBtn.Enabled = ydd;               // a ydd is one file and can be exported too
                 if (lodBtn != null) lodBtn.Enabled = false;
             }
             if (hidden && !mlo && !ydd && !pedModel)
@@ -1701,7 +1710,7 @@ namespace PropViewer
             if (p == null || cache == null) return;
 
             var st = Program.Settings;
-            using (var dlg = new ExportForm(p.Name, st.exportFolder, st.exportTextures, st.exportSubfolder, st.exportOpen))
+            using (var dlg = new ExportForm(p.Name, st.exportFolder, st.exportTextures, st.exportSubfolder, st.exportOpen, st.exportRaw))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 if (string.IsNullOrWhiteSpace(dlg.Folder))
@@ -1714,13 +1723,16 @@ namespace PropViewer
                 st.exportTextures = dlg.WithTextures;
                 st.exportSubfolder = dlg.Subfolder;
                 st.exportOpen = dlg.OpenAfter;
+                st.exportRaw = dlg.Raw;
                 Program.SaveSettings();
 
                 try
                 {
                     Cursor = Cursors.WaitCursor;
-                    var r = Exporter.Export(cache, p, dlg.Folder, dlg.WithTextures, dlg.Subfolder);
-                    var msg = "Exported: " + r.XmlPath;
+                    var r = dlg.Raw
+                        ? Exporter.ExportRaw(cache, p, dlg.Folder, dlg.WithTextures, dlg.Subfolder)
+                        : Exporter.Export(cache, p, dlg.Folder, dlg.WithTextures, dlg.Subfolder);
+                    var msg = "Exported: " + r.MainPath;
                     if (dlg.WithTextures)
                     {
                         msg += "   (" + r.Textures + " textures";
@@ -1730,7 +1742,7 @@ namespace PropViewer
                     statusLabel.Text = msg;
                     if (dlg.OpenAfter)
                     {
-                        try { Process.Start("explorer.exe", "/select,\"" + r.XmlPath + "\""); }
+                        try { Process.Start("explorer.exe", "/select,\"" + r.MainPath + "\""); }
                         catch { }
                     }
                 }
@@ -1766,6 +1778,21 @@ namespace PropViewer
         FormWindowState savedState;
         System.Drawing.Rectangle savedBounds;
         int savedSplit1, savedSplit2;
+
+        // Free camera: keys are held down by KeyPreview, the render thread reads them from the preview.
+        readonly HashSet<Keys> flyKeys = new HashSet<Keys>();
+
+        void SyncFlyInput()
+        {
+            if (preview == null) return;
+            var m = ModifierKeys;
+            bool on = preview.FlyMode;
+            preview.SetFlyInput(
+                on && flyKeys.Contains(Keys.W), on && flyKeys.Contains(Keys.S),
+                on && flyKeys.Contains(Keys.A), on && flyKeys.Contains(Keys.D),
+                on && flyKeys.Contains(Keys.E), on && flyKeys.Contains(Keys.Q),
+                on && (m & Keys.Shift) != 0, on && (m & Keys.Control) != 0);
+        }
 
         // The focus goes back to the list of props unless it is in a text box or in one of the lists
         void RestoreListFocus()
@@ -1809,6 +1836,35 @@ namespace PropViewer
                 ShowHelp();
                 return true;
             }
+
+            // Free camera: Shift + ` toggles it (Oemtilde / Oem8 on different keyboard layouts).
+            bool flyToggle = keyData == (Keys.Shift | Keys.Oemtilde) || keyData == (Keys.Shift | Keys.Oem8);
+            if (flyToggle && preview != null && !IsTyping())
+            {
+                if (preview.FlyMode) preview.ExitFly();
+                else preview.EnterFly();
+                flyKeys.Clear();
+                SyncFlyInput();
+                return true;
+            }
+            if (preview != null && preview.FlyMode && !IsTyping())
+            {
+                if (keyData == Keys.Escape)
+                {
+                    preview.ExitFly();
+                    flyKeys.Clear();
+                    SyncFlyInput();
+                    return true;
+                }
+                var fk = keyData & Keys.KeyCode;
+                if (fk == Keys.W || fk == Keys.A || fk == Keys.S || fk == Keys.D || fk == Keys.E || fk == Keys.Q)
+                {
+                    flyKeys.Add(fk);                  // the normal hotkeys W/S must not fire in fly mode
+                    SyncFlyInput();
+                    return true;
+                }
+            }
+
             if (keyData == Keys.Escape && fullscreen)
             {
                 ToggleFullscreen();
@@ -1870,6 +1926,26 @@ namespace PropViewer
                 }
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        static bool IsFlyModifier(Keys key)
+        {
+            return key == Keys.ShiftKey || key == Keys.ControlKey || key == Keys.Menu ||
+                   key == Keys.LShiftKey || key == Keys.RShiftKey ||
+                   key == Keys.LControlKey || key == Keys.RControlKey;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (preview != null && preview.FlyMode && IsFlyModifier(e.KeyCode)) SyncFlyInput();
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            base.OnKeyUp(e);
+            bool wasDown = flyKeys.Remove(e.KeyCode);
+            if (preview != null && preview.FlyMode && (wasDown || IsFlyModifier(e.KeyCode))) SyncFlyInput();
         }
 
         void ShowHelp()

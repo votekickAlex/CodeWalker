@@ -36,6 +36,17 @@ namespace PropViewer
             "  Num 7 / Ctrl+Num 7   top / bottom     Num 9   opposite view (front<->back, right<->left, top<->bottom)\r\n" +
             "  Num 4 6 8 2   turn the view by 5 degrees\r\n" +
             "\r\n" +
+            "FREE CAMERA (Blender-style fly mode)\r\n" +
+            "\r\n" +
+            "  Shift + `    free camera on / off\r\n" +
+            "  W A S D      move forward / left / back / right\r\n" +
+            "  Q / E        move down / up\r\n" +
+            "  mouse        look around (the cursor is hidden while flying)\r\n" +
+            "  wheel        movement speed\r\n" +
+            "  Shift / Ctrl faster / slower while moving\r\n" +
+            "  left click   leave the camera here (no reset)\r\n" +
+            "  Esc          leave and frame the selected prop again\r\n" +
+            "\r\n" +
             "MOUSE IN THE PREVIEW\r\n" +
             "\r\n" +
             "  left drag            rotate the model\r\n" +
