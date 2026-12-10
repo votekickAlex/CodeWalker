@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 2.0.4 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.5 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,7 +13,7 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.4 when published):
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.5 when published):
 - `PropViewer_2.0.2_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
 - `PropViewer_2.0.2_x64-portable.zip` — portable build without an installer.
 
@@ -100,7 +100,7 @@ The button is enabled only for MLO and ydd entries.
 The hotkeys are ignored while you type in a search box.
 
 ## Preview controls
-- Shift+` - free camera: WASD move, Q/E down/up, mouse look, wheel changes speed, Shift faster, Ctrl slower; left click leaves the camera at the current viewpoint, Esc leaves and re-frames the selected prop (the cursor is hidden while flying)
+- Shift+` - free camera: WASD move, Q/E down/up, mouse look, wheel changes speed by 0.1 per notch, Shift faster, Ctrl slower; left click leaves the camera at the current viewpoint, Esc leaves and re-frames the selected prop (the cursor is hidden while flying)
 - left mouse drag - rotate the model
 - mouse wheel - zoom (works over the preview whatever control has the focus)
 - shift + left drag - move the view up / down / left / right (look at a part of the model closer)
@@ -127,7 +127,7 @@ Toggle buttons above the lists. A lit button shows its group; an unlit button hi
 - `Models` - uninitialized / assetless archetypes and drawable or fragment archetypes whose model file is missing (normally dropped).
 - `Unresolved` - prop names matching `0x*`.
 
-`Models` entries are marked `[hidden]`; `MLO`, `YDD` and `Peds` entries are not; hovering over one explains the reason. Selecting an `MLO` entry renders all of its placed entities in the preview (the details show entity / room / portal counts); selecting a `YDD` renders the drawables enabled in the `Sets` window; other hidden entries without a model show a placeholder. Render is disabled for hidden entries; Export works for `YDD` as well. `Unresolved` entries are ordinary props with `0x*` names — they are not marked `[hidden]`. Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
+`Models` entries are marked `[hidden]`; `MLO`, `YDD` and `Peds` entries are not; `MLO` entries carry an `[MLO]` label, and hovering over one explains the reason. Selecting an `MLO` entry renders all of its placed entities in the preview (the details show entity / room / portal counts); selecting a `YDD` renders the drawables enabled in the `Sets` window; other hidden entries without a model show a placeholder. Render is disabled for hidden entries; Export works for `YDD` as well. `Unresolved` entries are ordinary props with `0x*` names — they are not marked `[hidden]`. Duplicate ytyp, empty categories and ytyp that failed to load are still not shown. The number in brackets after a category name is the number of props left after the filters.
 
 ## Rules
 - listed by default: props of type ydr (drawable) and yft (fragment) whose model file exists in the archives

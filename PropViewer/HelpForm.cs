@@ -42,7 +42,7 @@ namespace PropViewer
             "  W A S D      move forward / left / back / right\r\n" +
             "  Q / E        move down / up\r\n" +
             "  mouse        look around (the cursor is hidden while flying)\r\n" +
-            "  wheel        movement speed\r\n" +
+            "  wheel        movement speed (+/- 0.1 per notch)\r\n" +
             "  Shift / Ctrl faster / slower while moving\r\n" +
             "  left click   leave the camera here (no reset)\r\n" +
             "  Esc          leave and frame the selected prop again\r\n" +

@@ -987,7 +987,10 @@ namespace PropViewer
                 {
                     var s = preview.StatusText;
                     var r = preview.RendererStatus;
-                    liveLabel.Text = (preview.IsOrtho ? "Orthographic     " : "") + (string.IsNullOrEmpty(s) ? r : s + "     " + r);
+                    var fly = preview.FlyMode
+                        ? "Camera speed: " + preview.FlySpeed.ToString("0.0", CultureInfo.InvariantCulture) + "     "
+                        : "";
+                    liveLabel.Text = fly + (preview.IsOrtho ? "Orthographic     " : "") + (string.IsNullOrEmpty(s) ? r : s + "     " + r);
 
                     var st = preview.Stats;
                     int lodNow = preview.CurrentLod;

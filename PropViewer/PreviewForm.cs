@@ -332,10 +332,8 @@ namespace PropViewer
             if (delta == 0 || !sceneReady || captureJob != null) return;
             if (flyMode)
             {
-                // In free camera mode the wheel sets the movement speed instead of zooming.
-                float v = delta > 0 ? 1.25f : 0.8f;
-                flySpeed = Math.Min(16.0f, Math.Max(0.05f, flySpeed * v));
-                StatusText = "Free camera speed: " + flySpeed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                // In free camera mode the wheel changes the movement speed by 0.1 per notch.
+                flySpeed = Math.Min(16.0f, Math.Max(0.1f, flySpeed + Math.Sign(delta) * 0.1f));
                 return;
             }
             if (ortho)
@@ -349,6 +347,7 @@ namespace PropViewer
         // ---------- free camera (Shift + ` in MainForm) ----------
 
         public bool FlyMode { get { return flyMode; } }
+        public float FlySpeed { get { return flySpeed; } }
 
         public void SetFlyInput(bool fwd, bool back, bool left, bool right, bool up, bool down, bool fast, bool slow)
         {
@@ -386,7 +385,6 @@ namespace PropViewer
             mouseX = centre.X;
             mouseY = centre.Y;
             flySkipMove = true;                       // ignore the synthetic move from re-centring
-            StatusText = "Free camera: WASD/QE move, mouse look, wheel speed, Shift fast, Ctrl slow, LMB keep view, Esc reset";
         }
 
         public void ExitFly(bool keepCamera = false)
@@ -523,7 +521,6 @@ namespace PropViewer
                 renderer.RenderSkyAndClouds();
 
                 RenderProp();
-                if (flyMode) StatusText += "   [FREE CAMERA: WASD/QE, wheel speed, LMB keep view, Esc reset]";
 
                 renderer.RenderQueued();
 
