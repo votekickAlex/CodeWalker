@@ -102,6 +102,7 @@ namespace PropViewer
         volatile string loadMessage = "";
         bool suppress;
         UpdateInfo updateInfo;
+        bool updating;
 
         public MainForm()
         {
@@ -143,7 +144,7 @@ namespace PropViewer
                         versionLabel.ForeColor = Color.FromArgb(120, 220, 140);
                         versionLabel.Font = new Font(versionLabel.Font, FontStyle.Bold);
                         versionLabel.Cursor = Cursors.Hand;
-                        tips.SetToolTip(versionLabel, "Update available: v" + info.Version + ". Click to install.");
+                        tips.SetToolTip(versionLabel, "Update available: v" + info.Version + ". Click to download and install (the app restarts).");
                     }
                     else if (info != null && !string.IsNullOrEmpty(info.Error))
                     {
@@ -455,7 +456,20 @@ namespace PropViewer
             };
             versionLabel.Click += (s, e) =>
             {
-                if (updateInfo != null && updateInfo.Available) Updater.LaunchInstaller(updateInfo);
+                if (updating || updateInfo == null || !updateInfo.Available) return;
+                var answer = MessageBox.Show(this,
+                    "Update Prop Viewer to v" + updateInfo.Version + "?\n\n" +
+                    "The setup is downloaded in the background. The program will close during installation and start again automatically.",
+                    "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (answer != DialogResult.Yes) return;
+
+                updating = true;
+                versionLabel.Cursor = Cursors.Default;
+                Action<string> report = msg =>
+                {
+                    try { BeginInvoke(new Action(() => statusLabel.Text = msg)); } catch { }
+                };
+                Updater.LaunchInstaller(updateInfo, report);
             };
             statusLabel = new Label
             {

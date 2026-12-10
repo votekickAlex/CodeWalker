@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Text;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -107,13 +109,91 @@ namespace PropViewer
             }
         }
 
-        // Downloads the NSIS setup in the background and runs it silently.
-        // /D= (must be the last argument) keeps a custom install folder.
-        public static void LaunchInstaller(UpdateInfo info)
+        static void Report(Action<string> status, string message)
+        {
+            try { if (status != null) status(message); } catch { }
+        }
+
+        static void Download(string url, string path, Action<string> status)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "PropViewer";
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (var source = response.GetResponseStream())
+            using (var target = File.Create(path))
+            {
+                long total = response.ContentLength;
+                long done = 0;
+                int lastPercent = -1;
+                var buf = new byte[16384];
+                int n;
+                while ((n = source.Read(buf, 0, buf.Length)) > 0)
+                {
+                    target.Write(buf, 0, n);
+                    done += n;
+                    if (total > 0)
+                    {
+                        int percent = (int)(100 * done / total);
+                        if (percent != lastPercent)
+                        {
+                            lastPercent = percent;
+                            Report(status, "Downloading update... " + percent + "%");
+                        }
+                    }
+                }
+            }
+        }
+
+        static string PsQuote(string s)
+        {
+            return "'" + (s ?? "").Replace("'", "''") + "'";
+        }
+
+        // The installer kills PropViewer.exe, so the relaunch must live in a separate process.
+        static string WriteUpdateScript(string setup, string installDir)
+        {
+            var exe = string.IsNullOrEmpty(installDir)
+                ? Application.ExecutablePath
+                : Path.Combine(installDir, "PropViewer.exe");
+            var args = "/S";
+            if (!string.IsNullOrEmpty(installDir)) args += " /D=\"" + installDir + "\"";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("$setup = " + PsQuote(setup));
+            sb.AppendLine("$exe = " + PsQuote(exe));
+            sb.AppendLine("$installArgs = " + PsQuote(args));
+            sb.AppendLine("Start-Process -FilePath $setup -ArgumentList $installArgs -Wait");
+            sb.AppendLine("Start-Sleep -Seconds 2");
+            sb.AppendLine("Start-Process -FilePath $exe");
+
+            var script = Path.Combine(Path.GetTempPath(), "PropViewer-update.ps1");
+            File.WriteAllText(script, sb.ToString());
+            return script;
+        }
+
+        static void StartUpdateHelper(string script)
+        {
+            var psi = new ProcessStartInfo("powershell.exe")
+            {
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            Process.Start(psi);
+        }
+
+        // Downloads the NSIS setup, starts it silently and relaunches the app afterwards.
+        // /D= (must be the last installer argument) keeps a custom install folder.
+        public static void LaunchInstaller(UpdateInfo info, Action<string> status)
         {
             var url = info != null ? info.DownloadUrl : null;
             if (string.IsNullOrEmpty(url))
             {
+                Report(status, "Update: no download link, opening the releases page.");
                 try { Process.Start(ReleasesUrl); } catch { }
                 return;
             }
@@ -122,20 +202,19 @@ namespace PropViewer
             {
                 try
                 {
-                    var temp = Path.Combine(Path.GetTempPath(), "PropViewer-" + info.Version + "-setup.exe");
-                    using (var wc = new WebClient())
-                    {
-                        wc.Headers.Add("User-Agent", "PropViewer");
-                        wc.DownloadFile(url, temp);
-                    }
+                    var version = info.Version;
+                    var temp = Path.Combine(Path.GetTempPath(), "PropViewer-" + version + "-setup.exe");
+                    Report(status, "Downloading update " + version + "...");
+                    Download(url, temp, status);
 
-                    var args = "/S";
                     var installDir = ReadInstallDir();
-                    if (!string.IsNullOrEmpty(installDir)) args += " /D=" + installDir;
-                    Process.Start(new ProcessStartInfo(temp) { Arguments = args, UseShellExecute = true });
+                    var script = WriteUpdateScript(temp, installDir);
+                    Report(status, "Installing update " + version + ". The program will close and restart.");
+                    StartUpdateHelper(script);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Report(status, "Update failed: " + ex.Message);
                     try { Process.Start(ReleasesUrl); } catch { }
                 }
             }, TaskCreationOptions.LongRunning);
