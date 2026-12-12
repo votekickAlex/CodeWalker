@@ -2,10 +2,10 @@
 ; Built with NSIS 3.x. Run build-installer.ps1 from this folder to produce the setup.
 
 !define PRODUCT_NAME "PropViewer"          ; path + registry key: no "!"
-!define DISPLAY_NAME "Prop Viewer 2.0.6"  ; UI and Programs & Features
+!define DISPLAY_NAME "Prop Viewer 2.0.7"  ; UI and Programs & Features
 !define PUBLISHER "!votekickAlex"
 !ifndef VERSION
-!define VERSION "2.0.6"
+!define VERSION "2.0.7"
 !endif
 !define EXE_NAME "PropViewer.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"

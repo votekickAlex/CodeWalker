@@ -1,5 +1,5 @@
 <div align="center">
-    <h1>Prop Viewer 2.0.6 by !votekickAlex</h1>
+    <h1>Prop Viewer 2.0.7 by !votekickAlex</h1>
     Desktop tool for browsing GTA:V props.
 </div>
 
@@ -13,7 +13,7 @@ One window: categories (ytyp) on the left, the archetypes of the selected catego
 - DirectX 11 and Shader Model 4.0 capable graphics.
 
 ## Download
-The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.6 when published):
+The [releases page](https://github.com/votekickAlex/CodeWalker/releases) carries the installers and portable builds for each version (2.0.7 when published):
 - `PropViewer_2.0.2_x64-setup.exe` — NSIS installer (per-machine, default `S:\soft\PropViewer`, custom install folder can be chosen);
 - `PropViewer_2.0.2_x64-portable.zip` — portable build without an installer.
 

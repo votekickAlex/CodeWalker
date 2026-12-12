@@ -345,6 +345,7 @@ namespace PropViewer
         // Entity definitions reference archetypes by name, which is not always the same as Archetype.Hash.
         public static Dictionary<uint, Archetype> AllArchetypes = new Dictionary<uint, Archetype>();
         public static Dictionary<uint, Archetype> CustomArchetypes = new Dictionary<uint, Archetype>();
+        public static Dictionary<uint, YtypFile> CustomYtyps = new Dictionary<uint, YtypFile>();
         public static Dictionary<uint, CustomFile> CustomYdr = new Dictionary<uint, CustomFile>();
         public static Dictionary<uint, CustomFile> CustomYft = new Dictionary<uint, CustomFile>();
         public static Dictionary<uint, CustomFile> CustomYtd = new Dictionary<uint, CustomFile>();
@@ -353,6 +354,7 @@ namespace PropViewer
         public static List<Category> BuildCustom(GameFileCache cache, List<string> paths, Action<string> status)
         {
             CustomArchetypes = new Dictionary<uint, Archetype>();
+            CustomYtyps = new Dictionary<uint, YtypFile>();
             CustomYdr = new Dictionary<uint, CustomFile>();
             CustomYft = new Dictionary<uint, CustomFile>();
             CustomYtd = new Dictionary<uint, CustomFile>();
@@ -482,6 +484,9 @@ namespace PropViewer
                     continue;
                 }
                 loadedYtyp++;
+                uint ytypKey = JenkHash.GenHash(NoExt(yf.Name).ToLowerInvariant());
+                CustomYtyps[ytypKey] = y;
+                if (y.NameHash != 0 && y.NameHash != ytypKey) CustomYtyps[y.NameHash] = y;
 
                 if (y.AllArchetypes != null)
                     foreach (var ca in y.AllArchetypes)

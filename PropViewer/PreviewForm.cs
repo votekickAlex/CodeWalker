@@ -397,6 +397,9 @@ namespace PropViewer
             {
                 // Left click: stay exactly where the camera is. Move the orbit pivot to the point
                 // ahead and restore a usable distance, so zoom/orbit work from here normally.
+                // Stop the rotation smoothing first: otherwise the camera keeps turning around the
+                // new pivot for a few frames and visibly slides sideways.
+                camera.TargetRotation = camera.CurrentRotation;
                 Vector3 rdir = Vector3.Normalize(-camera.ViewDirection);
                 Vector3 pos = camera.Position;
                 float d = Math.Max(0.5f, flySavedDistance);
@@ -1254,7 +1257,7 @@ namespace PropViewer
                     var lm = GetLodModels(pedDrawables[i]);
                     if (lm[lod] != null) wmodels.AddRange(lm[lod]);
                 }
-                wireVerts = BuildWire(wmodels.ToArray());
+                wireVerts = BuildWire(null, wmodels.ToArray());
             }
 
             int shown = 0;
@@ -1422,7 +1425,7 @@ namespace PropViewer
             if (drawn != null)
             {
                 curDrawable = drawn;
-                if (ShowWire && wireVerts == null) wireVerts = BuildWire(lodModels != null ? lodModels[lod] : null);
+                if (ShowWire && wireVerts == null) wireVerts = BuildWire(drawn, lodModels != null ? lodModels[lod] : null);
                 StatusText = "";
             }
             else if (loadError != null)
@@ -1573,7 +1576,41 @@ namespace PropViewer
         }
 
         // Every triangle edge of the given models, each edge once
-        static List<VertexTypePC> BuildWire(DrawableModel[] models)
+        // Same transforms the renderer applies to rigid models (bone bind / fragment pose).
+        static Matrix WireModelTransform(DrawableBase d, DrawableModel m)
+        {
+            if (m == null || m.HasSkin != 0) return Matrix.Identity;
+            int idx = m.BoneIndex;
+
+            var frag = d as FragDrawable;
+            var pose = (frag != null && frag.OwnerFragment != null) ? frag.OwnerFragment.BoneTransforms : null;
+            if (pose != null && pose.Items != null && idx < pose.Items.Length)
+            {
+                var p = pose.Items[idx];
+                return new Matrix(
+                    p.Row1.X, p.Row2.X, p.Row3.X, 0.0f,
+                    p.Row1.Y, p.Row2.Y, p.Row3.Y, 0.0f,
+                    p.Row1.Z, p.Row2.Z, p.Row3.Z, 0.0f,
+                    p.Row1.W, p.Row2.W, p.Row3.W, 1.0f);
+            }
+
+            var sk = d != null ? d.Skeleton : null;
+            if (sk == null || sk.Transformations == null || idx >= sk.Transformations.Length) return Matrix.Identity;
+            var trans = sk.Transformations[idx];
+            trans.Column4 = SharpDX.Vector4.UnitW;
+            var pinds = sk.ParentIndices;
+            int parent = (pinds != null && idx < pinds.Length) ? pinds[idx] : -1;
+            while (parent >= 0 && pinds != null && parent < pinds.Length)
+            {
+                var pt = parent < sk.Transformations.Length ? sk.Transformations[parent] : Matrix.Identity;
+                pt.Column4 = SharpDX.Vector4.UnitW;
+                trans = Matrix.Multiply(trans, pt);
+                parent = pinds[parent];
+            }
+            return trans;
+        }
+
+        static List<VertexTypePC> BuildWire(DrawableBase d, DrawableModel[] models)
         {
             var res = new List<VertexTypePC>();
             if (models == null) return res;
@@ -1584,6 +1621,7 @@ namespace PropViewer
             foreach (var m in models)
             {
                 if (m == null || m.Geometries == null) continue;
+                var mx = WireModelTransform(d, m);
                 foreach (var g in m.Geometries)
                 {
                     if (g == null) continue;
@@ -1602,27 +1640,29 @@ namespace PropViewer
                     {
                         int a = idx[t], b = idx[t + 1], c = idx[t + 2];
                         if (a >= vc || b >= vc || c >= vc || a == b || b == c || a == c) continue;
-                        AddEdge(res, seen, bytes, stride, a, b, col);
-                        AddEdge(res, seen, bytes, stride, b, c, col);
-                        AddEdge(res, seen, bytes, stride, c, a, col);
+                        AddEdge(res, seen, bytes, stride, a, b, col, mx);
+                        AddEdge(res, seen, bytes, stride, b, c, col, mx);
+                        AddEdge(res, seen, bytes, stride, c, a, col, mx);
                     }
                 }
             }
             return res;
         }
 
-        static void AddEdge(List<VertexTypePC> list, HashSet<long> seen, byte[] bytes, int stride, int a, int b, uint col)
+        static void AddEdge(List<VertexTypePC> list, HashSet<long> seen, byte[] bytes, int stride, int a, int b, uint col, Matrix mx)
         {
             long key = a < b ? ((long)a << 20) | (long)b : ((long)b << 20) | (long)a;
             if (!seen.Add(key)) return;
-            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, a), Colour = col });
-            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, b), Colour = col });
+            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, a, mx), Colour = col });
+            list.Add(new VertexTypePC { Position = ReadPos(bytes, stride, b, mx), Colour = col });
         }
 
-        static Vector3 ReadPos(byte[] bytes, int stride, int i)
+        static Vector3 ReadPos(byte[] bytes, int stride, int i, Matrix mx)
         {
             int o = i * stride;
-            return new Vector3(BitConverter.ToSingle(bytes, o), BitConverter.ToSingle(bytes, o + 4), BitConverter.ToSingle(bytes, o + 8));
+            var p = new Vector3(BitConverter.ToSingle(bytes, o), BitConverter.ToSingle(bytes, o + 4), BitConverter.ToSingle(bytes, o + 8));
+            var r = Vector3.Transform(p, mx);
+            return new Vector3(r.X, r.Y, r.Z);
         }
 
         // Direction (in model space) from the target to the camera for the given camera rotation.
@@ -1835,7 +1875,7 @@ namespace PropViewer
                     var vd = g.VertexData;
                     int stride = vd.VertexStride, vc = vd.VertexCount;
                     if (stride < 12 || (long)vc * stride > vd.VertexBytes.Length) continue;
-                    for (int i = 0; i < vc; i++) res.Add(ReadPos(vd.VertexBytes, stride, i));
+                    for (int i = 0; i < vc; i++) res.Add(ReadPos(vd.VertexBytes, stride, i, Matrix.Identity));
                 }
             }
             return res;

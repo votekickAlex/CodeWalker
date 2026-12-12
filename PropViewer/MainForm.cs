@@ -1518,7 +1518,15 @@ namespace PropViewer
             }
             statsShown = null;
             lodShown = -1;
-            stats.SetCaptions(pedModel ? PedStatCaptions : StatCaptions);
+            stats.SetCaptions(pedModel ? PedStatCaptions : mlo ? MloStatCaptions : StatCaptions);
+
+            if (copyYtdBtn != null)
+            {
+                copyYtdBtn.Text = mlo ? "Copy ytyp XML" : "Copy ytd";
+                tips.SetToolTip(copyYtdBtn, mlo
+                    ? "Copies the full XML of the ytyp that contains this MLO"
+                    : "Copies the name of the texture dictionary of the selected prop");
+            }
             if (pedModel)
             {
                 var v = new string[PedStatCaptions.Length];
@@ -1559,9 +1567,10 @@ namespace PropViewer
                 {
                     var ma = (MloArchetype)p.Arch;
                     values[1] = "MLO interior";
-                    values[8] = "entities: " + (ma.entities != null ? ma.entities.Length : 0);
-                    values[9] = "rooms: " + (ma.rooms != null ? ma.rooms.Length : 0);
-                    values[10] = "portals: " + (ma.portals != null ? ma.portals.Length : 0);
+                    values[4] = FormatEntitySets(ma);
+                    values[8] = (ma.entities != null ? ma.entities.Length : 0).ToString(CultureInfo.InvariantCulture);
+                    values[9] = (ma.rooms != null ? ma.rooms.Length : 0).ToString(CultureInfo.InvariantCulture);
+                    values[10] = (ma.portals != null ? ma.portals.Length : 0).ToString(CultureInfo.InvariantCulture);
                 }
                 if (ydd)
                 {
@@ -1602,6 +1611,13 @@ namespace PropViewer
             "Name", "Type", "ytyp", "Source",
             "Texture dictionary (ytd)", "Size X x Y x Z (m)", "Bounds radius (m)", "Components",
             "Triangles (shown LOD)", "Vertices (shown LOD)", "Geometries (shown LOD)", "Ped type"
+        };
+
+        static readonly string[] MloStatCaptions =
+        {
+            "Name", "Type", "ytyp", "Source",
+            "Entity sets", "Size X x Y x Z (m)", "Bounds radius (m)", "File size",
+            "Entities", "Rooms", "Portals", "Archetype flags"
         };
 
         static readonly string[] LodShort = { "H", "M", "L", "VL" };
@@ -1660,6 +1676,13 @@ namespace PropViewer
             return f.ToString(CultureInfo.InvariantCulture) + (names.Count > 0 ? "  -  " + string.Join(", ", names) : "  -  none");
         }
 
+        // Only the count: the value is also used as a tooltip, so it must stay short.
+        static string FormatEntitySets(MloArchetype mlo)
+        {
+            if (mlo == null || mlo.entitySets == null || mlo.entitySets.Length == 0) return "-";
+            return mlo.entitySets.Length.ToString(CultureInfo.InvariantCulture) + " sets";
+        }
+
         static string[] BuildStats(PropItem p)
         {
             var a = p.Arch;
@@ -1698,10 +1721,55 @@ namespace PropViewer
             catch { }
         }
 
+        YtypFile FindYtyp(PropItem p)
+        {
+            if (p == null) return null;
+            uint key = JenkHash.GenHash((p.Ytyp ?? "").ToLowerInvariant());
+            YtypFile y;
+            if (cache != null && cache.YtypDict != null && cache.YtypDict.TryGetValue(key, out y)) return y;
+            if (Library.CustomYtyps.TryGetValue(key, out y)) return y;
+
+            // Fallback: the archetype object itself identifies its ytyp, even if the names differ.
+            if (cache != null && cache.YtypDict != null)
+                foreach (var candidate in cache.YtypDict.Values)
+                    if (candidate != null && candidate.AllArchetypes != null &&
+                        candidate.AllArchetypes.Any(a => ReferenceEquals(a, p.Arch))) return candidate;
+            foreach (var candidate in Library.CustomYtyps.Values)
+                if (candidate != null && candidate.AllArchetypes != null &&
+                    candidate.AllArchetypes.Any(a => ReferenceEquals(a, p.Arch))) return candidate;
+            return null;
+        }
+
         void CopyYtd()
         {
             var p = propList.SelectedItem as PropItem;
             if (p == null) return;
+            if (p.HiddenKind == HiddenKind.Mlo)
+            {
+                var ytyp = FindYtyp(p);
+                if (ytyp == null)
+                {
+                    statusLabel.Text = "Could not find the ytyp of this MLO.";
+                    return;
+                }
+                try
+                {
+                    string filename;
+                    var xml = MetaXml.GetXml(ytyp, out filename);
+                    if (string.IsNullOrEmpty(xml))
+                    {
+                        statusLabel.Text = "Could not read the ytyp of this MLO.";
+                        return;
+                    }
+                    Clipboard.SetText(xml);
+                    statusLabel.Text = "Copied ytyp XML: " + (string.IsNullOrEmpty(filename) ? p.Ytyp + ".ytyp.xml" : filename);
+                }
+                catch (Exception ex)
+                {
+                    statusLabel.Text = "Could not copy the ytyp XML: " + ex.Message;
+                }
+                return;
+            }
             var n = p.HiddenKind == HiddenKind.Ped && preview != null ? preview.GetPedYtdName(p) : TxdName(p);
             if (string.IsNullOrEmpty(n))
             {
@@ -1856,15 +1924,20 @@ namespace PropViewer
 
             // Free camera: Shift + ` toggles it (Oemtilde / Oem8 on different keyboard layouts).
             bool flyToggle = keyData == (Keys.Shift | Keys.Oemtilde) || keyData == (Keys.Shift | Keys.Oem8);
-            if (flyToggle && preview != null && !IsTyping())
+            if (flyToggle && preview != null)
             {
+                // This key is not a letter, so it must work even when the focus is in a search box.
                 if (preview.FlyMode) preview.ExitFly();
-                else preview.EnterFly();
+                else
+                {
+                    preview.EnterFly();
+                    if (propList.Visible) propList.Focus();   // WASD must not go into the search box
+                }
                 flyKeys.Clear();
                 SyncFlyInput();
                 return true;
             }
-            if (preview != null && preview.FlyMode && !IsTyping())
+            if (preview != null && preview.FlyMode)
             {
                 if (keyData == Keys.Escape)
                 {
@@ -1873,12 +1946,15 @@ namespace PropViewer
                     SyncFlyInput();
                     return true;
                 }
-                var fk = keyData & Keys.KeyCode;
-                if (fk == Keys.W || fk == Keys.A || fk == Keys.S || fk == Keys.D || fk == Keys.E || fk == Keys.Q)
+                if (!IsTyping())
                 {
-                    flyKeys.Add(fk);                  // the normal hotkeys W/S must not fire in fly mode
-                    SyncFlyInput();
-                    return true;
+                    var fk = keyData & Keys.KeyCode;
+                    if (fk == Keys.W || fk == Keys.A || fk == Keys.S || fk == Keys.D || fk == Keys.E || fk == Keys.Q)
+                    {
+                        flyKeys.Add(fk);              // the normal hotkeys W/S must not fire in fly mode
+                        SyncFlyInput();
+                        return true;
+                    }
                 }
             }
 
