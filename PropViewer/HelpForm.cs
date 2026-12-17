@@ -30,11 +30,13 @@ namespace PropViewer
             "  Esc        leave full screen\r\n" +
             "  F1         this window on / off\r\n" +
             "\r\n" +
-            "VIEWS (numpad only, like in Blender; orthographic until you turn the view)\r\n" +
+            "VIEWS (numpad only, like in Blender)\r\n" +
             "\r\n" +
             "  Num 1 / Ctrl+Num 1   front / back     Num 3 / Ctrl+Num 3   right / left\r\n" +
             "  Num 7 / Ctrl+Num 7   top / bottom     Num 9   opposite view (front<->back, right<->left, top<->bottom)\r\n" +
-            "  Num 4 6 8 2   turn the view by 5 degrees\r\n" +
+            "  Num 5        orthographic / perspective (works for props and interiors)\r\n" +
+            "  Num 4 6 8 2   turn the view by 5 degrees, keeping the projection\r\n" +
+            "  mouse drag   turn the view and switch to perspective\r\n" +
             "\r\n" +
             "FREE CAMERA (Blender-style fly mode)\r\n" +
             "\r\n" +

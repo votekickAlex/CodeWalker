@@ -2011,6 +2011,7 @@ namespace PropViewer
                         case Keys.NumPad3: ViewTo(ctrl ? 180.0f : 0.0f, 0.0f); return true;
                         case Keys.NumPad7: ViewTo(270.0f, ctrl ? -TopPitch : TopPitch); return true;
                         case Keys.NumPad9: ToggleSideView(); return true;
+                        case Keys.NumPad5: preview.ToggleOrtho(); return true;
                         case Keys.NumPad4: if (!ctrl) { preview.Orbit(-step, 0.0f); return true; } break;
                         case Keys.NumPad6: if (!ctrl) { preview.Orbit(step, 0.0f); return true; } break;
                         case Keys.NumPad8: if (!ctrl) { preview.Orbit(0.0f, step); return true; } break;

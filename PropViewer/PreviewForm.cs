@@ -47,6 +47,7 @@ namespace PropViewer
         System.Drawing.Point flyExitCursor;
         bool flyCursorHidden;
         bool flySkipMove;
+        bool captureKeepView;      // LMB exit keeps the viewpoint; P must not re-frame it
 
         volatile bool formOpen;
         volatile bool sceneReady;
@@ -150,6 +151,29 @@ namespace PropViewer
 
         public bool IsOrtho { get { return ortho; } }
 
+        // Num 5: switch between the current orthographic and perspective view without moving the camera.
+        public void ToggleOrtho()
+        {
+            if (!sceneReady || flyMode) return;
+            if (ortho) { ExitOrtho(); return; }
+
+            float tv = Math.Max(0.1f, (float)Math.Tan(Math.Max(0.1f, camera.FieldOfView) * 0.5f));
+            orthoSize = Math.Max(0.01f, 2.0f * Math.Max(0.05f, camera.CurrentDistance) * tv);
+            float rad = 0.5f;
+            if (active != null && active.HiddenKind == HiddenKind.Mlo && mloMin.X <= mloMax.X)
+                rad = (mloMax - mloMin).Length() * 0.5f;
+            else if (active != null && active.Arch != null && active.Arch.BSRadius > 0.0f)
+                rad = active.Arch.BSRadius;
+            else if (curDrawable != null && curDrawable.BoundingSphereRadius > 0.0f)
+                rad = curDrawable.BoundingSphereRadius;
+            orthoRad = Math.Max(0.5f, rad);
+            orthoDist = Math.Max(0.5f, camera.CurrentDistance);
+            camera.TargetDistance = orthoDist;
+            camera.CurrentDistance = orthoDist;
+            camera.UpdateProj = true;
+            ortho = true;
+        }
+
         void ExitOrtho()
         {
             if (!ortho) return;
@@ -210,7 +234,7 @@ namespace PropViewer
             if (!sceneReady) return;
             float sens = camera.Sensitivity;
             if (sens <= 0.0f) return;
-            ExitOrtho();
+            // Numpad steps keep the current projection (orthographic or perspective).
             camera.MouseRotate((int)Math.Round(yaw / sens), (int)Math.Round(pitch / sens));
         }
         public volatile ModelStats Stats;      // triangle counts of the model that is shown
@@ -408,6 +432,7 @@ namespace PropViewer
                 camera.CurrentDistance = d;
                 camera.UpdateProj = true;
                 fitDone = true;                     // do not frame the model on the next frame
+                captureKeepView = true;             // renders from this viewpoint until another prop is selected
                 focusRequested = false;
                 viewRequested = false;
             }
@@ -416,6 +441,7 @@ namespace PropViewer
                 camera.TargetDistance = flySavedDistance;
                 camera.CurrentDistance = flySavedDistance;
                 camera.UpdateProj = true;
+                captureKeepView = false;
                 ResetView();                        // frame the selected prop again on the way out
             }
             try { Cursor.Position = flyExitCursor; } catch { }
@@ -1290,6 +1316,7 @@ namespace PropViewer
                 curDrawable = null;
                 loadError = null;
                 fitDone = false;
+                captureKeepView = false;
                 statsItem = null;
                 Stats = null;
                 lodModels = null;
@@ -1890,13 +1917,19 @@ namespace PropViewer
             {
                 Vector3 mn, mx;
                 var a = active.Arch;
-                if (a != null && (a.BBMax - a.BBMin).LengthSquared() > 1e-8f) { mn = a.BBMin; mx = a.BBMax; }
-                else
+                if (active.HiddenKind == HiddenKind.Mlo && mloMin.X <= mloMax.X)
+                {
+                    // An interior has no single drawable: frame all of its placed entities.
+                    mn = mloMin; mx = mloMax;
+                }
+                else if (a != null && (a.BBMax - a.BBMin).LengthSquared() > 1e-8f) { mn = a.BBMin; mx = a.BBMax; }
+                else if (curDrawable != null)
                 {
                     var c = curDrawable.BoundingCenter;
                     float r = Math.Max(0.01f, curDrawable.BoundingSphereRadius);
                     mn = c - new Vector3(r); mx = c + new Vector3(r);
                 }
+                else return;
                 for (int i = 0; i < 8; i++)
                     pts.Add(new Vector3((i & 1) == 0 ? mn.X : mx.X, (i & 2) == 0 ? mn.Y : mx.Y, (i & 4) == 0 ? mn.Z : mx.Z));
             }
@@ -1996,12 +2029,22 @@ namespace PropViewer
                         if (job.Wait > 1200) throw new Exception("The 3D surface could not be resized to " + job.W + " x " + job.H + " (it stays at " + (bb != null ? bb.Description.Width + " x " + bb.Description.Height : "-") + ").");
                         return;
                     }
-                    if (active == null || curDrawable == null) throw new Exception("No model is shown.");
+                    bool mlo = active != null && active.HiddenKind == HiddenKind.Mlo;
+                    if (active == null || (curDrawable == null && !mlo)) throw new Exception("No model is shown.");
+                    if (mlo && mloLoaded <= 0) throw new Exception("The interior has no loaded models yet.");
 
                     job.Add("surface " + bb.Description.Width + " x " + bb.Description.Height + ", samples " + bb.Description.SampleDescription.Count + ", format " + bb.Description.Format + ", HDR object " + (renderer.shaders.HDR != null));
                     SaveCamera(job);
-                    FitForCapture();
-                    job.Add("camera fitted, view " + (ortho ? "orthographic" : "perspective"));
+                    if (flyMode || captureKeepView)
+                    {
+                        // Free camera (or a viewpoint kept with LMB) is the user's own view, e.g. inside an interior.
+                        job.Add("camera kept (free camera), view " + (ortho ? "orthographic" : "perspective"));
+                    }
+                    else
+                    {
+                        FitForCapture();
+                        job.Add("camera fitted, view " + (ortho ? "orthographic" : "perspective"));
+                    }
                     job.Stage = 1;
                     job.Pass = 0;
                     job.Settle = 0;

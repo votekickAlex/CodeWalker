@@ -17,6 +17,10 @@ namespace PropViewer
         readonly CheckedListBox list;
         readonly ToggleHandler onToggle;
         bool filling;
+        bool dragging;
+        bool dragState;
+        int dragIndex = -1;
+        int lastDragIndex = -1;
 
         public SetsForm(string title, IEnumerable<string> names, IEnumerable<bool> states, ToggleHandler toggle)
         {
@@ -42,6 +46,41 @@ namespace PropViewer
             {
                 if (filling || onToggle == null) return;
                 try { onToggle(e.Index, e.NewValue == CheckState.Checked); } catch { }
+            };
+
+            // Hold LMB and move over the list to check (or uncheck) every row under the cursor.
+            list.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                int idx = list.IndexFromPoint(e.Location);
+                if (idx < 0 || idx >= list.Items.Count) return;
+                dragging = true;
+                dragIndex = lastDragIndex = idx;
+                dragState = !list.GetItemChecked(idx);   // CheckOnClick toggles the first row for us
+                list.Capture = true;
+            };
+            list.MouseMove += (s, e) =>
+            {
+                if (!dragging || (e.Button & MouseButtons.Left) == 0) return;
+                int idx = list.IndexFromPoint(e.Location);
+                if (idx < 0 || idx >= list.Items.Count) return;
+                if (lastDragIndex < 0) lastDragIndex = dragIndex;
+
+                int step = idx >= lastDragIndex ? 1 : -1;
+                for (int i = lastDragIndex; ; i += step)
+                {
+                    if (i >= 0 && i < list.Items.Count && list.GetItemChecked(i) != dragState)
+                        list.SetItemChecked(i, dragState);
+                    if (i == idx) break;
+                }
+                lastDragIndex = idx;
+            };
+            list.MouseUp += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                dragging = false;
+                dragIndex = lastDragIndex = -1;
+                list.Capture = false;
             };
 
             var close = new Button
